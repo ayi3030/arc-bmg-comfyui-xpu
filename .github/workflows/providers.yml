@@ -1,0 +1,91 @@
+name: build-kitchen-provider
+
+# 产出
+#   comfy_kitchen-0.2.45-py3-none-any.whl            （canonical，纯 Python）
+#   comfy_kitchen_xpu_runtime-0.2.45-py3-none-any.whl（provider，锚 ["0.2.45"]）
+# kitchen 无 native 代码，不编；只做元数据打包。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/apply-kitchen-locks.ps1'
+      - 'versions.yaml'
+      - '.github/workflows/providers.yml'
+
+concurrency:
+  group: kitchen-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: deps
+        run: |
+          python -m pip install -U pip setuptools wheel build
+
+      - name: clone kitchen @ pin
+        run: |
+          git clone https://github.com/xiangyuT/comfy-kitchen-xpu.git /tmp/kitchen
+          cd /tmp/kitchen
+          git fetch --depth 1 origin f0c819df483e7db89da8535b1e0d6e2f80eb91fa
+          git checkout --detach f0c819df483e7db89da8535b1e0d6e2f80eb91fa
+          git rev-parse HEAD
+          git status --short && echo "(clean)"
+
+      - name: apply version lock (pyproject 0.2.41 -> 0.2.45)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          pwsh -NoProfile -File scripts/apply-kitchen-locks.ps1 -KitchenRoot /tmp/kitchen
+          if ($LASTEXITCODE -ne 0) { throw "apply-kitchen-locks failed with $LASTEXITCODE" }
+          git -C /tmp/kitchen --no-pager diff
+
+      - name: wheel comfy-kitchen
+        run: |
+          mkdir -p /tmp/wheels
+          cd /tmp/kitchen
+          python -m pip wheel . --no-deps -w /tmp/wheels
+          ls -l /tmp/wheels
+
+      - name: assert canonical version == 0.2.45
+        run: |
+          python -c "import glob,zipfile;w=sorted(glob.glob('/tmp/wheels/comfy_kitchen-*.whl'))[-1];z=zipfile.ZipFile(w);m=[n for n in z.namelist() if n.endswith('.dist-info/METADATA')][0];v=[l.split(':',1)[1].strip() for l in z.read(m).decode().splitlines() if l.startswith('Version:')][0];n=z.namelist();print(w);print('Version:',v);assert v=='0.2.45',v;assert 'comfy_kitchen/__init__.py' in n;print('[ok] entries',len(n))"
+
+      - name: build provider wheel
+        run: |
+          W=$(ls /tmp/wheels/comfy_kitchen-0.2.45-*.whl | head -1)
+          echo "source wheel: $W"
+          cd /tmp/kitchen
+          python packaging/xpu_runtime_provider/build_wheel.py \
+            --source-wheel "$W" \
+            --output-dir /tmp/wheels \
+            --source-revision f0c819df483e7db89da8535b1e0d6e2f80eb91fa \
+            --torch-version '2.16.0+xpu' \
+            --xpu-target bmg
+          ls -l /tmp/wheels
+
+      - name: assert provider anchor + payload
+        run: |
+          python scripts/verify_kitchen_wheels.py --dir /tmp/wheels --expect 0.2.45
+
+      - name: checksums
+        if: always()
+        run: |
+          ls -l /tmp/wheels || true
+          sha256sum /tmp/wheels/*.whl 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kitchen-wheels
+          path: /tmp/wheels/*.whl
+          if-no-files-found: warn

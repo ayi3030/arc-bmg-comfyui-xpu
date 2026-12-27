@@ -1,0 +1,112 @@
+name: package-nodes
+
+# 产出四个 custom_nodes 目录包（纯 Python，不编）：
+#   ComfyUI-OmniXPU-<sha8>.zip
+#   ComfyUI-GGUF-XPU-<sha8>.zip
+#   ComfyUI-nunchaku-XPU-<sha8>.zip
+#   comfy-mono-decode-xpu-<sha8>.zip
+# 解压到 ComfyUI/custom_nodes/ 即可，顶层目录名与官方一致。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'versions.yaml'
+      - '.github/workflows/nodes.yml'
+
+concurrency:
+  group: nodes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LLM_SHA: 967cc5ad163b63eca9ac20aaa0d9f81b558e2096
+      GGUF_SHA: 39671fe73117ba97de7011e7e06e32599dcda06d
+      NUNCHAKU_SHA: 9f5604445f56154dd44e8b4acfed1aef868003c5
+      MONO_SHA: 8d6a155596418d0258adf3001e746a7a50ab45a7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: fetch OmniXPU (llm-scaler @ pin, sparse)
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --sparse https://github.com/intel/llm-scaler.git src/llm-scaler
+          cd src/llm-scaler
+          git fetch --depth 1 origin "$LLM_SHA"
+          git checkout --detach "$LLM_SHA"
+          git sparse-checkout set omni/ComfyUI-OmniXPU
+          git rev-parse HEAD
+          cp -r omni/ComfyUI-OmniXPU "$GITHUB_WORKSPACE/src/ComfyUI-OmniXPU"
+          ls -1 "$GITHUB_WORKSPACE/src/ComfyUI-OmniXPU" | head -20
+          test -f "$GITHUB_WORKSPACE/src/ComfyUI-OmniXPU/__init__.py"
+          test -f "$GITHUB_WORKSPACE/src/ComfyUI-OmniXPU/runtime_bootstrap.py"
+
+      - name: fetch GGUF-XPU
+        run: |
+          set -euo pipefail
+          git clone https://github.com/xiangyuT/ComfyUI-GGUF-XPU.git src/ComfyUI-GGUF-XPU
+          cd src/ComfyUI-GGUF-XPU
+          git fetch --depth 1 origin "$GGUF_SHA"
+          git checkout --detach "$GGUF_SHA"
+          git rev-parse HEAD
+          test -f __init__.py
+          test -f dequant.py
+          test -f ops.py
+
+      - name: fetch nunchaku-XPU
+        run: |
+          set -euo pipefail
+          git clone https://github.com/xiangyuT/ComfyUI-nunchaku-XPU.git src/ComfyUI-nunchaku-XPU
+          cd src/ComfyUI-nunchaku-XPU
+          git fetch --depth 1 origin "$NUNCHAKU_SHA"
+          git checkout --detach "$NUNCHAKU_SHA"
+          git rev-parse HEAD
+          test -f __init__.py
+
+      - name: fetch mono-decode-XPU
+        run: |
+          set -euo pipefail
+          git clone https://github.com/xiangyuT/comfy-mono-decode-xpu.git src/comfy-mono-decode-xpu
+          cd src/comfy-mono-decode-xpu
+          git fetch --depth 1 origin "$MONO_SHA"
+          git checkout --detach "$MONO_SHA"
+          git rev-parse HEAD
+          test -f __init__.py
+
+      - name: strip git dirs and package
+        run: |
+          set -euo pipefail
+          cd src
+          for d in ComfyUI-OmniXPU ComfyUI-GGUF-XPU ComfyUI-nunchaku-XPU comfy-mono-decode-xpu; do
+            rm -rf "$d/.git"
+            find "$d" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          done
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          zip -qr "$GITHUB_WORKSPACE/out/ComfyUI-OmniXPU-${LLM_SHA:0:8}.zip" ComfyUI-OmniXPU
+          zip -qr "$GITHUB_WORKSPACE/out/ComfyUI-GGUF-XPU-${GGUF_SHA:0:8}.zip" ComfyUI-GGUF-XPU
+          zip -qr "$GITHUB_WORKSPACE/out/ComfyUI-nunchaku-XPU-${NUNCHAKU_SHA:0:8}.zip" ComfyUI-nunchaku-XPU
+          zip -qr "$GITHUB_WORKSPACE/out/comfy-mono-decode-xpu-${MONO_SHA:0:8}.zip" comfy-mono-decode-xpu
+          ls -l "$GITHUB_WORKSPACE/out"
+
+      - name: verify zips
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/out"
+          for z in *.zip; do
+            echo "--- $z"
+            unzip -l "$z" | tail -3
+            top=$(unzip -Z1 "$z" | head -1 | cut -d/ -f1)
+            echo "    top-level dir: $top"
+            unzip -Z1 "$z" | grep -q "^$top/__init__.py$" || { echo "[FAIL] $top/__init__.py missing"; exit 1; }
+          done
+          sha256sum *.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-packages
+          path: out/*.zip
+          if-no-files-found: warn
