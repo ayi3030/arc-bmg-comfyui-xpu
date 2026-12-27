@@ -30,9 +30,9 @@ if errorlevel 1 exit /b 1
 rem ---- oneAPI（conda 前缀布局）+ 自证 ----
 if not exist "%ONEAPI_BIN%\icx-cl.exe" (
   echo [FAIL] missing %ONEAPI_BIN%\icx-cl.exe
-  echo --- C:\oneapi\Library\bin (*.exe) ---
+  echo [diag] C:\oneapi\Library\bin exe list:
   dir /b "%ONEAPI_BIN%\*.exe" 2>nul
-  echo --- C:\oneapi\Library\bin\compiler ---
+  echo [diag] C:\oneapi\Library\bin\compiler:
   dir /b "%ONEAPI_BIN%\compiler" 2>nul
   exit /b 12
 )
