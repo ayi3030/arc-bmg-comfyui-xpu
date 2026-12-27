@@ -57,18 +57,20 @@ rem ---- Microsoft Detours ----
 if not defined DETOURS_ROOT set "DETOURS_ROOT=%BUILD_ROOT%\detours-src"
 if not defined DETOURS_INCLUDE set "DETOURS_INCLUDE=%DETOURS_ROOT%\include"
 if not defined DETOURS_LIB_DIR set "DETOURS_LIB_DIR=%DETOURS_ROOT%\lib.X64"
-if not exist "%DETOURS_LIB_DIR%\detours.lib" (
-  if not exist "%DETOURS_ROOT%\src\detours.cpp" (
-    git clone --depth 1 https://github.com/microsoft/Detours.git "%DETOURS_ROOT%"
-    if errorlevel 1 exit /b 1
-  )
-  pushd "%DETOURS_ROOT%\src"
-  set "DETOURS_TARGET_PROCESSOR=X64"
-  nmake
-  set "NMAKE_STATUS=%ERRORLEVEL%"
-  popd
-  if not "%NMAKE_STATUS%"=="0" (echo [FAIL] detours nmake & exit /b 1)
+rem 注意：不能在 ( ) 块里给变量赋值再用 %VAR% 判断——cmd 解析整个块时就把
+rem %VAR% 一次性展开，块内的 set 与后续判断互相看不到，必须放到块外或用 goto。
+if exist "%DETOURS_LIB_DIR%\detours.lib" goto detours_ready
+if not exist "%DETOURS_ROOT%\src\detours.cpp" (
+  git clone --depth 1 https://github.com/microsoft/Detours.git "%DETOURS_ROOT%"
+  if errorlevel 1 exit /b 1
 )
+pushd "%DETOURS_ROOT%\src"
+set "DETOURS_TARGET_PROCESSOR=X64"
+nmake
+set "NMAKE_STATUS=%ERRORLEVEL%"
+popd
+if not "%NMAKE_STATUS%"=="0" (echo [FAIL] detours nmake & exit /b 1)
+:detours_ready
 if not exist "%DETOURS_LIB_DIR%\detours.lib" (
   echo [FAIL] detours.lib missing at %DETOURS_LIB_DIR%
   exit /b 1
