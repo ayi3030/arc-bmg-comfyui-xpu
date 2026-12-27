@@ -23,55 +23,81 @@ ComfyUI 侧 Intel XPU 组件的自建出包仓库：目标是 Intel 官方仓库
 | `omni_xpu_kernel` | `intel/llm-scaler` | wheel：`_C.pyd` + `lgrf_sdp.pyd` + `cute_fmha_torch.pyd` + `.libs/dnnl.dll` |
 | `oneDNN` | `uxlfoundation/oneDNN` @ `03c022d3` | 编进 kernel 的 `.libs/`，不单独出包 |
 | `sycl-tla` | `intel/sycl-tla` @ `2fc09973` | 仅编译依赖 |
-| `ComfyUI-OmniXPU` | `intel/llm-scaler` | 目录，拷进 `custom_nodes` |
-| `comfy-kitchen-xpu` | `xiangyuT/comfy-kitchen-xpu` | provider wheel `0.2.45`（锚 0.2.42–0.2.45） |
-| `comfy-aimdo-xpu` | `xiangyuT/comfy-aimdo-xpu` | `aimdo_xpu.dll` + provider wheel `0.6.2` |
-| `ComfyUI-GGUF-XPU` | `xiangyuT/ComfyUI-GGUF-XPU` | 目录，纯 Python |
-| `ComfyUI-nunchaku-XPU` | `xiangyuT/ComfyUI-nunchaku-XPU` | 目录，纯 Python |
-| `comfy-mono-decode-xpu` | `xiangyuT/comfy-mono-decode-xpu` | 目录，纯 Python |
+| `ComfyUI-OmniXPU` | `intel/llm-scaler` | 目录 zip，拷进 `custom_nodes` |
+| `comfy-kitchen-xpu` | `xiangyuT/comfy-kitchen-xpu` | canonical wheel + provider wheel `0.2.45` |
+| `comfy-aimdo-xpu` | `xiangyuT/comfy-aimdo-xpu` | `aimdo_xpu.dll` + canonical `0.6.2` + provider wheel `0.6.2` |
+| `ComfyUI-GGUF-XPU` | `xiangyuT/ComfyUI-GGUF-XPU` | 目录 zip，纯 Python |
+| `ComfyUI-nunchaku-XPU` | `xiangyuT/ComfyUI-nunchaku-XPU` | 目录 zip，纯 Python |
+| `comfy-mono-decode-xpu` | `xiangyuT/comfy-mono-decode-xpu` | 目录 zip，纯 Python |
 
 **只编三个：kernel、oneDNN（kernel 依赖）、aimdo 的 dll。** 其余是拷贝或纯 Python 打包。
 
-Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 节点，旧的 `ComfyUI-SolAttn*` 插件会被弃用并抢注册同名 attention 函数，**不要装**。
+Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 节点，旧的 `ComfyUI-SolAttn*` 插件会被弃用并抢注册同名 attention 函数，**不要装**；`install-local.ps1` 会检测残留并拦下。
 
 ## 目录结构
 
 ```
 .github/workflows/
-  kernel.yml      # 编 omni_xpu_kernel（含 oneDNN）
-  aimdo.yml       # 编 aimdo_xpu.dll + 两个 wheel
+  kernel.yml      # 编 omni_xpu_kernel（含 oneDNN / CUTE / lgrf_sdp）
+  aimdo.yml       # 编 aimdo_xpu.dll + canonical + provider
+  providers.yml   # kitchen canonical + provider（纯 Python，ubuntu runner）
+  nodes.yml       # 打包 OmniXPU / GGUF / nunchaku / mono-decode 四个目录
 scripts/
-  build-kernel.cmd        # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
-  build-aimdo.cmd         # 编译/链接照抄 upstream build-windows-xpu.cmd
-  apply-locks.ps1         # kernel 的两处版本锁声明改动
-  apply-aimdo-locks.ps1   # aimdo 的一处版本号口径改动
-  install-local.ps1       # 本地安装（待补）
-versions.yaml             # 全部 pin 与产物清单
+  build-kernel.cmd         # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
+  build-aimdo.cmd          # 编译/链接照抄 upstream build-windows-xpu.cmd
+  apply-locks.ps1          # kernel 的两处版本锁声明改动
+  apply-aimdo-locks.ps1    # aimdo 的一处版本号口径改动
+  apply-kitchen-locks.ps1  # kitchen 的一处版本号声明改动
+  verify_kitchen_wheels.py # 断言 canonical 版本与 provider 锚
+  install-local.ps1        # 本地安装：前置校验 → 备份 → 装 → 装后复核
+versions.yaml              # 全部 pin 与产物清单
 ```
 
-## 版本锁改动（全部，一共三处）
+## 版本锁改动（全部，一共四处）
 
 | 文件 | 改动 |
 |---|---|
 | `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` |
 | `omni_xpu_kernel/setup.py` | `get_torch_cxx_standard`：`== "2.14"` → `>= (2,14)` |
 | `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） |
+| `comfy-kitchen/pyproject.toml` | `version = "0.2.41"` → `"0.2.45"`（版本号是对齐口径，不是实现版本） |
 
 除此之外不改任何上游代码。
 
 ## 怎么跑
 
-两个 workflow 都是 `workflow_dispatch`，也可以 push 对应文件触发：
+四个 workflow 都是 `workflow_dispatch`，也可以 push 对应文件触发：
 
 ```powershell
-# kernel
-gh workflow run kernel.yml -R ayi3030/arc-bmg-comfyui-xpu
-
-# aimdo
-gh workflow run aimdo.yml -R ayi3030/arc-bmg-comfyui-xpu
+gh workflow run kernel.yml    -R ayi3030/arc-bmg-comfyui-xpu
+gh workflow run aimdo.yml     -R ayi3030/arc-bmg-comfyui-xpu
+gh workflow run providers.yml -R ayi3030/arc-bmg-comfyui-xpu
+gh workflow run nodes.yml     -R ayi3030/arc-bmg-comfyui-xpu
 ```
 
-产物在 Actions 的 artifact 里：`kernel-wheel`、`aimdo-wheels`。
+产物在 Actions 的 artifact 里：`kernel-wheel`、`aimdo-wheels`、`kitchen-wheels`、`node-packages`。
+
+## 本地安装
+
+```powershell
+# 先只校验，不动手
+powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
+    -ComfyRoot "E:\AIwork\ComfyUI_windows_portable" -DistDir "E:\AIwork\_xpu_build_env\dist" -DryRun
+
+# 确认无误再真装
+powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
+    -ComfyRoot "E:\AIwork\ComfyUI_windows_portable" -DistDir "E:\AIwork\_xpu_build_env\dist"
+```
+
+脚本会先校验 python 3.13 / torch `2.16.0+xpu` / 5 个 wheel 与 4 个 zip 是否齐全 / 有无旧 SolAttn 残留，全部通过才动手；动手前把 `pip freeze` 和 `custom_nodes` 清单落到 `_backup\install-<时间戳>\`，装完逐项复核版本。
+
+启动 bat 需要：
+
+```
+set OMNI_ATTN_BACKEND=cute
+set OMNI_XPU_NA3D_SKU=bmg
+--enable-dynamic-vram
+```
 
 ## 验收标准
 
@@ -84,4 +110,4 @@ kernel wheel 必须含四个条目，缺一不算成功：
 
 `workflow` 里的 verify 步骤会逐条断言，缺项直接 fail。
 
-aimdo 必须报 `comfy_aimdo` 的 METADATA `Version: 0.6.2`，provider wheel 名里带 `-0.6.2-`，缺一 fail。
+aimdo 必须报 `comfy_aimdo` 的 METADATA `Version: 0.6.2`，provider wheel 名里带 `-0.6.2-`；kitchen 必须报 `0.2.45` 且 provider 的 `compatible_versions` 正好是 `["0.2.45"]`。缺一 fail。
