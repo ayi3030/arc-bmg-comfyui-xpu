@@ -152,7 +152,7 @@ icx-cl.exe /nologo -fsycl /LD /Fe:"%OUTPUT_PATH%" ^
     "%BUILD_DIR%\xpu-ze-tracer.obj" ^
     "%BUILD_DIR%\xpu-dispatch.obj" ^
     /link /LIBPATH:"%BUILD_DIR%" /LIBPATH:"%DETOURS_LIB_DIR%" ^
-    ze_loader.lib detours.lib cfgmgr32.lib dxgi.lib dxguid.lib setupapi.lib onecore.lib
+    ze_loader.lib detours.lib cfgmgr32.lib dxgi.lib dxguid.lib dxcore.lib setupapi.lib onecore.lib
 if errorlevel 1 exit /b 1
 
 if not exist "%OUTPUT_PATH%" (echo [FAIL] dll not produced & exit /b 1)
