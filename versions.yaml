@@ -1,0 +1,90 @@
+# arc-bmg-comfyui-xpu
+# 全部 pin 来自 intel/llm-scaler 的 omni/build.sh（官方清单），
+# 与 2.15 历史配方的差异只有版本锁类声明改动，见 scripts/apply-locks.ps1。
+
+stack:
+  torch: 2.16.0+xpu
+  comfyui: 0.50.0
+  oneapi: 2026.2.0
+  python: "3.13"
+  # bmg 一条线覆盖整个 Battlemage 系列，内核启动时按 PCI ID 自动识别型号：
+  #   Arc B580 0xE20B / Arc Pro B60 0xE211 / Arc Pro B70 0xE223 / Arc Pro B50 0xE212
+  xpu_target: bmg
+
+components:
+  # ---- 需要编译的三项 ----
+  kernel:
+    repo: https://github.com/intel/llm-scaler
+    commit: 967cc5ad163b63eca9ac20aaa0d9f81b558e2096
+    subdir: omni/omni_xpu_kernel
+    build_script: scripts/build-kernel.cmd
+    produces:
+      - omni_xpu_kernel/_C.cp313-win_amd64.pyd
+      - omni_xpu_kernel/lgrf_uni/lgrf_sdp.cp313-win_amd64.pyd
+      - omni_xpu_kernel/cute/cute_fmha_torch.cp313-win_amd64.pyd
+      - omni_xpu_kernel/.libs/dnnl.dll
+      - omni_xpu_kernel/.libs/onednn/{LICENSE,THIRD-PARTY-PROGRAMS,VERSION}
+
+  onednn:
+    repo: https://github.com/uxlfoundation/oneDNN
+    commit: 03c022d3ffdcee958cfacbe720048e725fdf644c
+    version: 2026.0.0
+    role: kernel build dependency, links into .libs/dnnl.dll
+
+  aimdo_dll:
+    repo: https://github.com/xiangyuT/comfy-aimdo-xpu
+    # master HEAD，含 93e6893 Windows XPU 双记账修复 + fb657cb deferred VBAR 复查
+    commit: fb657cb96f67dfa3fa4c507b1525b9de81ca22c4
+    build_script: scripts/build-aimdo.cmd
+    produces:
+      - comfy_aimdo/aimdo_xpu.dll
+
+  # ---- 编译期依赖，不出包 ----
+  sycl_tla:
+    repo: https://github.com/intel/sycl-tla
+    commit: 2fc09973bfdf15755090fcb0e3b6ad236408a992
+    role: build-dep-only, clean checkout
+
+  # ---- 不编译：拷贝或打包 ----
+  omnixpu:
+    repo: https://github.com/intel/llm-scaler
+    commit: 967cc5ad163b63eca9ac20aaa0d9f81b558e2096
+    subdir: omni/ComfyUI-OmniXPU
+    form: custom_nodes directory copy
+
+  kitchen:
+    repo: https://github.com/xiangyuT/comfy-kitchen-xpu
+    commit: f0c819df483e7db89da8535b1e0d6e2f80eb91fa
+    source_version: 0.2.41      # 仓库内实现树的实际版本
+    provider_version: 0.2.45    # 对齐 ComfyUI 0.50.0 的元数据版本
+    anchor: ["0.2.42", "0.2.43", "0.2.44", "0.2.45"]
+    form: python provider wheel (py3-none-any)
+
+  aimdo:
+    repo: https://github.com/xiangyuT/comfy-aimdo-xpu
+    commit: fb657cb96f67dfa3fa4c507b1525b9de81ca22c4
+    source_version: 0.6.2
+    provider_version: 0.6.2
+    anchor: ["0.6.2"]
+    form: python provider wheel + aimdo_xpu.dll
+
+  gguf:
+    repo: https://github.com/xiangyuT/ComfyUI-GGUF-XPU
+    commit: 39671fe73117ba97de7011e7e06e32599dcda06d
+    form: custom_nodes directory, pure python
+    note: 反量化经 Comfy Kitchen 路由，自带 SYCL 内核已撤
+
+  nunchaku:
+    repo: https://github.com/xiangyuT/ComfyUI-nunchaku-XPU
+    commit: 9f5604445f56154dd44e8b4acfed1aef868003c5
+    form: custom_nodes directory, pure python
+
+  mono_decode:
+    repo: https://github.com/xiangyuT/comfy-mono-decode-xpu
+    commit: 8d6a155596418d0258adf3001e746a7a50ab45a7
+    form: custom_nodes directory, pure python
+
+  comfyui:
+    repo: https://github.com/Comfy-Org/ComfyUI
+    version: 0.50.0
+    form: upstream release, not built here

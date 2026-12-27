@@ -1,0 +1,143 @@
+name: build-omni-kernel
+
+# 产出 omni_xpu_kernel wheel（bmg / torch 2.16.0+xpu / py3.13）
+# 契约来源：intel/llm-scaler 的 omni/omni_xpu_kernel/WHL_BUILD_INSTALL.md 第 6 节
+# 版本锁改动由 scripts/apply-locks.ps1 落地，仅两处声明
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/build-kernel.cmd'
+      - 'scripts/apply-locks.ps1'
+      - 'versions.yaml'
+      - '.github/workflows/kernel.yml'
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: venv + torch 2.16.0+xpu
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'; New-Item -ItemType Directory -Force -Path $b | Out-Null
+          python -m venv "$b\venv"
+          & "$b\venv\Scripts\python.exe" -m pip install -U pip setuptools wheel
+          & "$b\venv\Scripts\python.exe" -m pip install "torch==2.16.0+xpu" --index-url https://download.pytorch.org/whl/xpu
+          if ($LASTEXITCODE -ne 0) { throw 'torch 2.16.0+xpu install failed' }
+          & "$b\venv\Scripts\python.exe" -m pip install numpy pytest
+          & "$b\venv\Scripts\python.exe" -c "import torch,sys;print('py',sys.version.split()[0]);print('torch',torch.__version__);print('xpu',torch.version.xpu);assert torch.__version__=='2.16.0+xpu'"
+          if ($LASTEXITCODE -ne 0) { throw 'torch version assert failed' }
+          Get-ChildItem "$b\venv\Library\bin" -Filter 'sycl*' | Select-Object Name,Length | Format-Table -AutoSize
+
+      - name: oneAPI 2026.2 toolchain (conda dpcpp + ocloc)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='C:\mamba'
+          New-Item -ItemType Directory -Force -Path $root,"$root\bin" | Out-Null
+          if (-not (Test-Path "$root\bin\micromamba.exe")) {
+            Invoke-WebRequest -Uri 'https://micro.mamba.pm/api/micromamba/win-64/latest' -OutFile "$env:TEMP\mm.tar.bz2"
+            New-Item -ItemType Directory -Force -Path "$root\pkg" | Out-Null
+            tar.exe -xf "$env:TEMP\mm.tar.bz2" -C $root
+            Copy-Item "$root\Library\bin\micromamba.exe" "$root\bin\micromamba.exe" -Force
+          }
+          $env:MAMBA_ROOT_PREFIX=$root
+          if (-not (Test-Path 'C:\oneapi\Library\bin\icx.exe')) {
+            & "$root\bin\micromamba.exe" create -y -p C:\oneapi -c https://software.repos.intel.com/python/conda -c conda-forge "dpcpp_win-64=2026.2.0" "ocloc=2026.2.0"
+            if ($LASTEXITCODE -ne 0) { throw 'micromamba create oneapi prefix failed' }
+          }
+          Write-Host "=== C:\oneapi\Library\bin ==="; Get-ChildItem 'C:\oneapi\Library\bin' -Filter '*.exe' | Select-Object -ExpandProperty Name
+          Write-Host "=== C:\oneapi\Library\bin\compiler ==="; Get-ChildItem 'C:\oneapi\Library\bin\compiler' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          Write-Host "=== C:\oneapi\bin ==="; Get-ChildItem 'C:\oneapi\bin' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          & 'C:\oneapi\Library\bin\icx.exe' --version
+          if ($LASTEXITCODE -ne 0) { throw 'icx not runnable' }
+
+      - name: sources (llm-scaler @ pin + sycl-tla @ pin, clean)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'
+          $llmSha='967cc5ad163b63eca9ac20aaa0d9f81b558e2096'
+          if (-not (Test-Path "$b\llm-scaler\.git")) {
+            git clone --filter=blob:none --sparse https://github.com/intel/llm-scaler.git "$b\llm-scaler"
+            if ($LASTEXITCODE -ne 0) { throw 'clone llm-scaler failed' }
+            git -C "$b\llm-scaler" sparse-checkout set omni/omni_xpu_kernel
+            if ($LASTEXITCODE -ne 0) { throw 'sparse-checkout failed' }
+          }
+          git -C "$b\llm-scaler" fetch --depth 1 origin $llmSha
+          if ($LASTEXITCODE -ne 0) { throw 'fetch llm-scaler pin failed' }
+          git -C "$b\llm-scaler" checkout --detach $llmSha
+          if ($LASTEXITCODE -ne 0) { throw 'checkout llm-scaler pin failed' }
+          if ((git -C "$b\llm-scaler" status --short)) { throw 'llm-scaler checkout must be clean before locks' }
+          Write-Host "llm-scaler $(git -C "$b\llm-scaler" rev-parse HEAD)"
+
+          $tla="$b\sycl-tla"; $sha='2fc09973bfdf15755090fcb0e3b6ad236408a992'
+          if (-not (Test-Path "$tla\.git")) {
+            git clone --filter=blob:none --no-checkout https://github.com/intel/sycl-tla.git $tla
+            if ($LASTEXITCODE -ne 0) { throw 'clone sycl-tla failed' }
+          }
+          git -C $tla fetch --depth 1 origin $sha
+          if ($LASTEXITCODE -ne 0) { throw 'fetch sycl-tla failed' }
+          git -C $tla checkout --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw 'checkout sycl-tla failed' }
+          if ((git -C $tla status --short)) { throw 'sycl-tla checkout must be clean' }
+          Write-Host "sycl-tla $(git -C $tla rev-parse HEAD)"
+
+      - name: apply version locks (2 declarations only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          pwsh -NoProfile -File scripts/apply-locks.ps1 -KernelRoot 'D:\b\llm-scaler\omni\omni_xpu_kernel'
+          if ($LASTEXITCODE -ne 0) { throw "apply-locks failed with $LASTEXITCODE" }
+          git -C 'D:\b\llm-scaler' --no-pager diff --stat
+          git -C 'D:\b\llm-scaler' --no-pager diff
+
+      - name: build wheel (single cmd session)
+        shell: pwsh
+        run: |
+          cmd /c scripts\build-kernel.cmd
+          if ($LASTEXITCODE -ne 0) { throw "build-kernel.cmd failed with $LASTEXITCODE" }
+
+      - name: verify wheel payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $wheel = Get-ChildItem 'D:\b\wheels\*.whl' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $wheel) { throw 'no wheel produced' }
+          Write-Host "wheel: $($wheel.Name)  $($wheel.Length) B"
+          Get-FileHash -Algorithm SHA256 -LiteralPath $wheel.FullName | Format-List
+          & 'D:\b\venv\Scripts\python.exe' -m zipfile -l $wheel.FullName
+          $names = & 'D:\b\venv\Scripts\python.exe' -c "import zipfile,sys;z=zipfile.ZipFile(r'$($wheel.FullName)');print('\n'.join(z.namelist()))"
+          $required = @(
+            'omni_xpu_kernel/_C.cp313-win_amd64.pyd',
+            'omni_xpu_kernel/lgrf_uni/lgrf_sdp.cp313-win_amd64.pyd',
+            'omni_xpu_kernel/cute/cute_fmha_torch.cp313-win_amd64.pyd',
+            'omni_xpu_kernel/.libs/dnnl.dll'
+          )
+          foreach ($r in $required) {
+            if ($names -notcontains $r) { throw "MISSING payload: $r" }
+            Write-Host "  [ok] $r"
+          }
+          foreach ($r in @('omni_xpu_kernel/.libs/onednn/LICENSE','omni_xpu_kernel/.libs/onednn/THIRD-PARTY-PROGRAMS','omni_xpu_kernel/.libs/onednn/VERSION')) {
+            if ($names -notcontains $r) { Write-Warning "missing optional: $r" } else { Write-Host "  [ok] $r" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wheel
+          path: D:\b\wheels\*.whl
+          if-no-files-found: warn

@@ -1,0 +1,87 @@
+# arc-bmg-comfyui-xpu
+
+ComfyUI 侧 Intel XPU 组件的自建出包仓库：目标是 Intel 官方仓库更新后，把这个仓库交给任意智能体，就能按固定 pin 把整套 wheel / 节点包编出来、装进去。
+
+**架构线只有一条：`bmg`。** 覆盖整个 Battlemage 系列（Arc B580 `0xE20B` / Arc Pro B60 `0xE211` / Arc Pro B70 `0xE223` / Arc Pro B50 `0xE212`），内核在启动时按 PCI ID 自动识别型号，不按单一型号裁剪。
+
+## 目标栈
+
+| 项 | 版本 |
+|---|---|
+| PyTorch | `2.16.0+xpu` |
+| ComfyUI | `0.50.0` |
+| oneAPI | `2026.2.0` |
+| Python | `3.13` |
+| XPU target | `bmg` |
+
+## 组件清单与出处
+
+全部 pin 见 [`versions.yaml`](versions.yaml)，来源是 `intel/llm-scaler` 的 `omni/build.sh`。
+
+| 组件 | 出处 | 产出 |
+|---|---|---|
+| `omni_xpu_kernel` | `intel/llm-scaler` | wheel：`_C.pyd` + `lgrf_sdp.pyd` + `cute_fmha_torch.pyd` + `.libs/dnnl.dll` |
+| `oneDNN` | `uxlfoundation/oneDNN` @ `03c022d3` | 编进 kernel 的 `.libs/`，不单独出包 |
+| `sycl-tla` | `intel/sycl-tla` @ `2fc09973` | 仅编译依赖 |
+| `ComfyUI-OmniXPU` | `intel/llm-scaler` | 目录，拷进 `custom_nodes` |
+| `comfy-kitchen-xpu` | `xiangyuT/comfy-kitchen-xpu` | provider wheel `0.2.45`（锚 0.2.42–0.2.45） |
+| `comfy-aimdo-xpu` | `xiangyuT/comfy-aimdo-xpu` | `aimdo_xpu.dll` + provider wheel `0.6.2` |
+| `ComfyUI-GGUF-XPU` | `xiangyuT/ComfyUI-GGUF-XPU` | 目录，纯 Python |
+| `ComfyUI-nunchaku-XPU` | `xiangyuT/ComfyUI-nunchaku-XPU` | 目录，纯 Python |
+| `comfy-mono-decode-xpu` | `xiangyuT/comfy-mono-decode-xpu` | 目录，纯 Python |
+
+**只编三个：kernel、oneDNN（kernel 依赖）、aimdo 的 dll。** 其余是拷贝或纯 Python 打包。
+
+Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 节点，旧的 `ComfyUI-SolAttn*` 插件会被弃用并抢注册同名 attention 函数，**不要装**。
+
+## 目录结构
+
+```
+.github/workflows/
+  kernel.yml      # 编 omni_xpu_kernel（含 oneDNN）
+  aimdo.yml       # 编 aimdo_xpu.dll + 两个 wheel
+scripts/
+  build-kernel.cmd        # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
+  build-aimdo.cmd         # 编译/链接照抄 upstream build-windows-xpu.cmd
+  apply-locks.ps1         # kernel 的两处版本锁声明改动
+  apply-aimdo-locks.ps1   # aimdo 的一处版本号口径改动
+  install-local.ps1       # 本地安装（待补）
+versions.yaml             # 全部 pin 与产物清单
+```
+
+## 版本锁改动（全部，一共三处）
+
+| 文件 | 改动 |
+|---|---|
+| `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` |
+| `omni_xpu_kernel/setup.py` | `get_torch_cxx_standard`：`== "2.14"` → `>= (2,14)` |
+| `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） |
+
+除此之外不改任何上游代码。
+
+## 怎么跑
+
+两个 workflow 都是 `workflow_dispatch`，也可以 push 对应文件触发：
+
+```powershell
+# kernel
+gh workflow run kernel.yml -R ayi3030/arc-bmg-comfyui-xpu
+
+# aimdo
+gh workflow run aimdo.yml -R ayi3030/arc-bmg-comfyui-xpu
+```
+
+产物在 Actions 的 artifact 里：`kernel-wheel`、`aimdo-wheels`。
+
+## 验收标准
+
+kernel wheel 必须含四个条目，缺一不算成功：
+
+- `omni_xpu_kernel/_C.cp313-win_amd64.pyd`
+- `omni_xpu_kernel/lgrf_uni/lgrf_sdp.cp313-win_amd64.pyd`
+- `omni_xpu_kernel/cute/cute_fmha_torch.cp313-win_amd64.pyd`（需 `OMNI_XPU_REQUIRE_CUTE=1`）
+- `omni_xpu_kernel/.libs/dnnl.dll`
+
+`workflow` 里的 verify 步骤会逐条断言，缺项直接 fail。
+
+aimdo 必须报 `comfy_aimdo` 的 METADATA `Version: 0.6.2`，provider wheel 名里带 `-0.6.2-`，缺一 fail。

@@ -1,0 +1,167 @@
+name: build-aimdo
+
+# 产出
+#   comfy_aimdo-0.6.2-*.whl              （canonical 包，内含 aimdo_xpu.dll）
+#   comfy_aimdo_xpu_runtime-0.6.2-*.whl  （provider，锚 ["0.6.2"]）
+# 编译命令照抄 upstream scripts/build-windows-xpu.cmd，只改环境准备段（conda oneAPI 布局）
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/build-aimdo.cmd'
+      - 'scripts/apply-aimdo-locks.ps1'
+      - 'versions.yaml'
+      - '.github/workflows/aimdo.yml'
+
+concurrency:
+  group: aimdo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: venv + build deps
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'; New-Item -ItemType Directory -Force -Path $b,"$b\wheels" | Out-Null
+          python -m venv "$b\venv"
+          & "$b\venv\Scripts\python.exe" -m pip install -U pip setuptools wheel "setuptools-scm>=8"
+          & "$b\venv\Scripts\python.exe" -m pip list | Select-String 'setuptools'
+
+      - name: oneAPI 2026.2 toolchain (conda dpcpp + ocloc)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='C:\mamba'
+          New-Item -ItemType Directory -Force -Path $root,"$root\bin" | Out-Null
+          if (-not (Test-Path "$root\bin\micromamba.exe")) {
+            Invoke-WebRequest -Uri 'https://micro.mamba.pm/api/micromamba/win-64/latest' -OutFile "$env:TEMP\mm.tar.bz2"
+            New-Item -ItemType Directory -Force -Path "$root\pkg" | Out-Null
+            tar.exe -xf "$env:TEMP\mm.tar.bz2" -C $root
+            Copy-Item "$root\Library\bin\micromamba.exe" "$root\bin\micromamba.exe" -Force
+          }
+          $env:MAMBA_ROOT_PREFIX=$root
+          if (-not (Test-Path 'C:\oneapi\Library\bin\icx.exe')) {
+            & "$root\bin\micromamba.exe" create -y -p C:\oneapi -c https://software.repos.intel.com/python/conda -c conda-forge "dpcpp_win-64=2026.2.0" "ocloc=2026.2.0"
+            if ($LASTEXITCODE -ne 0) { throw 'micromamba create oneapi prefix failed' }
+          }
+          Write-Host "=== C:\oneapi\Library\bin (*.exe) ==="
+          Get-ChildItem 'C:\oneapi\Library\bin' -Filter '*.exe' | Select-Object -ExpandProperty Name
+          Write-Host "=== icx-cl probe ==="
+          $icxcl = 'C:\oneapi\Library\bin\icx-cl.exe'
+          if (-not (Test-Path $icxcl)) { throw 'icx-cl.exe not present in conda oneAPI prefix' }
+          & $icxcl --version
+          if ($LASTEXITCODE -ne 0) { throw 'icx-cl not runnable' }
+
+      - name: sources (aimdo @ pin + level-zero + detours)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'; $sha='fb657cb96f67dfa3fa4c507b1525b9de81ca22c4'
+          if (-not (Test-Path "$b\comfy-aimdo-xpu\.git")) {
+            git clone https://github.com/xiangyuT/comfy-aimdo-xpu.git "$b\comfy-aimdo-xpu"
+            if ($LASTEXITCODE -ne 0) { throw 'clone aimdo failed' }
+          }
+          git -C "$b\comfy-aimdo-xpu" fetch --depth 1 origin $sha
+          if ($LASTEXITCODE -ne 0) { throw 'fetch aimdo pin failed' }
+          git -C "$b\comfy-aimdo-xpu" checkout --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw 'checkout aimdo pin failed' }
+          Write-Host "aimdo $(git -C "$b\comfy-aimdo-xpu" rev-parse HEAD)"
+          if (-not (Test-Path "$b\level-zero-src\include\ze_api.h")) {
+            git clone --depth 1 https://github.com/oneapi-src/level-zero.git "$b\level-zero-src"
+            if ($LASTEXITCODE -ne 0) { throw 'clone level-zero failed' }
+          }
+          Write-Host "level-zero include: $(Test-Path "$b\level-zero-src\include\ze_api.h")"
+
+      - name: apply aimdo version lock (1 place)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          pwsh -NoProfile -File scripts/apply-aimdo-locks.ps1 -AimdoRoot 'D:\b\comfy-aimdo-xpu'
+          if ($LASTEXITCODE -ne 0) { throw "apply-aimdo-locks failed with $LASTEXITCODE" }
+
+      - name: build aimdo_xpu.dll
+        shell: pwsh
+        run: |
+          cmd /c scripts\build-aimdo.cmd
+          if ($LASTEXITCODE -ne 0) { throw "build-aimdo.cmd failed with $LASTEXITCODE" }
+
+      - name: wheel comfy-aimdo (version pinned to 0.6.2)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'
+          $env:SETUPTOOLS_SCM_PRETEND_VERSION_FOR_COMFY_AIMDO='0.6.2'
+          $env:SETUPTOOLS_SCM_PRETEND_VERSION='0.6.2'
+          Push-Location "$b\comfy-aimdo-xpu"
+          & "$b\venv\Scripts\python.exe" -m pip wheel . --no-deps --no-build-isolation -w "$b\wheels"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw "pip wheel comfy-aimdo failed with $code" }
+          $whl = Get-ChildItem "$b\wheels\comfy_aimdo-*.whl" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $whl) { throw 'comfy_aimdo wheel not produced' }
+          Write-Host "wheel: $($whl.Name)  $($whl.Length) B"
+          $meta = & "$b\venv\Scripts\python.exe" -c @"
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+n = [x for x in z.namelist() if x.endswith('.dist-info/METADATA')][0]
+for line in z.read(n).decode().splitlines():
+    if line.startswith('Version:'):
+        print(line.split(':', 1)[1].strip())
+        break
+"@ $whl.FullName
+          Write-Host "METADATA Version = $meta"
+          if ("$meta".Trim() -ne '0.6.2') { throw "expected Version 0.6.2, got '$meta'" }
+          $names = & "$b\venv\Scripts\python.exe" -c "import zipfile,sys;print('\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))" $whl.FullName
+          if ($names -notcontains 'comfy_aimdo/aimdo_xpu.dll') { throw 'aimdo_xpu.dll missing in wheel' }
+          Write-Host '  [ok] comfy_aimdo/aimdo_xpu.dll present'
+
+      - name: build provider wheel (anchor ["0.6.2"])
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $b='D:\b'
+          $whl = Get-ChildItem "$b\wheels\comfy_aimdo-*.whl" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          Push-Location "$b\comfy-aimdo-xpu"
+          & "$b\venv\Scripts\python.exe" packaging\xpu_runtime_provider\build_wheel.py `
+              --source-wheel $whl.FullName `
+              --output-dir "$b\wheels" `
+              --source-revision fb657cb96f67dfa3fa4c507b1525b9de81ca22c4 `
+              --torch-version '2.16.0+xpu' `
+              --xpu-target bmg
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw "provider build failed with $code" }
+          $p = Get-ChildItem "$b\wheels\comfy_aimdo_xpu_runtime-*.whl" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $p) { throw 'provider wheel not produced' }
+          Write-Host "provider: $($p.Name)  $($p.Length) B"
+          if ($p.Name -notmatch '-0\.6\.2-') { throw "provider wheel version is not 0.6.2: $($p.Name)" }
+
+      - name: summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'D:\b\wheels') {
+            Get-ChildItem 'D:\b\wheels' | Select-Object Name,Length | Format-Table -AutoSize
+            Get-ChildItem 'D:\b\wheels\*.whl' | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash + '  ' + $_.Name }
+          }
+          if (Test-Path 'D:\b\comfy-aimdo-xpu\comfy_aimdo\aimdo_xpu.dll') {
+            Get-ChildItem 'D:\b\comfy-aimdo-xpu\comfy_aimdo\aimdo_xpu.dll' | Select-Object FullName,Length
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aimdo-wheels
+          path: D:\b\wheels\*.whl
+          if-no-files-found: warn
