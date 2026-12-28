@@ -1,4 +1,4 @@
-# comfy-kitchen 的版本号口径改动（只改一处）
+﻿# comfy-kitchen 的版本号口径改动（只改一处）
 #   目标：源 wheel 的 METADATA Version 精确等于 0.2.45，provider 的锚
 #   compatible_versions 才会是 ["0.2.45"]，与 ComfyUI 0.50.0 的
 #   comfy-kitchen==0.2.45 匹配。

@@ -1,4 +1,4 @@
-# 版本锁类声明改动（全部，三处；其它一律不动）
+﻿# 版本锁类声明改动（全部，三处；其它一律不动）
 #   1) omni_xpu_kernel/_version.py  __supported_torch_minors__ 追加 "2.15","2.16"
 #   2) omni_xpu_kernel/setup.py     get_torch_cxx_standard: 2.15/2.16 也走 c++20
 #      torch 2.16 的 torch/all.h 用 #error 硬性要求 _MSVC_LANG >= 202002L（C++20），

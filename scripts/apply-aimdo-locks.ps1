@@ -1,4 +1,4 @@
-# comfy-aimdo 的版本号口径改动（只改一处）
+﻿# comfy-aimdo 的版本号口径改动（只改一处）
 #   目标：源 wheel 的 METADATA Version 精确等于 0.6.2，这样
 #   packaging/xpu_runtime_provider/build_wheel.py 生成的 provider 锚
 #   compatible_versions 正好是 ["0.6.2"]，与 ComfyUI 0.50.0 的
