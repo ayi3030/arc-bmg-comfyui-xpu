@@ -45,7 +45,7 @@ Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 
 scripts/
   build-kernel.cmd         # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
   build-aimdo.cmd          # 编译/链接照抄 upstream build-windows-xpu.cmd
-  apply-locks.ps1          # kernel 的两处版本锁声明改动
+  apply-locks.ps1          # kernel 的 torch minor 白名单（一处声明）
   apply-aimdo-locks.ps1    # aimdo 的一处版本号口径改动
   apply-kitchen-locks.ps1  # kitchen 的一处版本号声明改动
   verify_kitchen_wheels.py # 断言 canonical 版本与 provider 锚
@@ -53,16 +53,17 @@ scripts/
 versions.yaml              # 全部 pin 与产物清单
 ```
 
-## 版本锁改动（全部，一共四处）
+## 版本锁改动（全部，一共三处）
 
 | 文件 | 改动 |
 |---|---|
 | `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` |
-| `omni_xpu_kernel/setup.py` | `get_torch_cxx_standard`：`== "2.14"` → `>= (2,14)` |
 | `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） |
 | `comfy-kitchen/pyproject.toml` | `version = "0.2.41"` → `"0.2.45"`（版本号是对齐口径，不是实现版本） |
 
 除此之外不改任何上游代码。
+
+kernel 的 `setup.py` 里 `get_torch_cxx_standard` 保持上游原样：`"c++20" if torch_minor == "2.14" else "c++17"`，即 2.15/2.16 走 **c++17**。2026-12-27 首轮我把它改成 `>= (2,14)`，让 2.15/2.16 走 c++20，结果 CUTE 的 `array_subbyte.hpp` 在 c++20 下触发 MSVC 14.52 的 `_Clang::__no_specializations__`（`std::is_reference` 特化被禁），编译直接失败。torch 2.x 的 ABI 是 c++17，历史上 2.15 也是 c++17 编出来跑通的。
 
 ## 怎么跑
 
