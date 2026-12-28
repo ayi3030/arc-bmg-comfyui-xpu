@@ -6,9 +6,14 @@
 #   - 装后逐项复核版本与锚
 #   - 支持 -DryRun 只校验不动手
 #
+# 版本三角（本脚本强制的唯一口径）：
+#   ComfyUI requirements.txt 的 pin  ==  官方 comfy-aimdo 版本  ∈  provider.json 的 compatible_versions
+#   官方 comfy-aimdo 一律保持 ComfyUI 自带版本（0.50.0 是 0.6.2），**永远不装本仓库编的 comfy_aimdo**。
+#   本仓库产出的 comfy_aimdo-*.whl 只是 provider 的构建输入（provider 的 _vendor 来源），不进 ComfyUI 环境。
+#
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
-#       -ComfyRoot "E:\AIwork\ComfyUI_windows_portable" -DistDir "E:\AIwork\_xpu_build_env\dist"
+#       -ComfyRoot "E:\AIwork\ComfyUI_xpu_latest" -DistDir "E:\AIwork\_xpu_build_env\dist"
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 -ComfyRoot ... -DistDir ... -DryRun
 
@@ -25,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 # 0. 定位 ComfyUI 与 python
 # ----------------------------------------------------------------------------
 if (-not $ComfyRoot) {
-    foreach ($c in @('E:\AIwork\ComfyUI_windows_portable', 'D:\AIwork\ComfyUI_windows_portable', 'C:\ComfyUI_windows_portable')) {
+    foreach ($c in @('E:\AIwork\ComfyUI_xpu_latest', 'E:\AIwork\ComfyUI_windows_portable', 'D:\AIwork\ComfyUI_windows_portable', 'C:\ComfyUI_windows_portable')) {
         if (Test-Path $c) { $ComfyRoot = $c; break }
     }
 }
@@ -59,31 +64,63 @@ Write-Host ""
 # ----------------------------------------------------------------------------
 # 1. 前置校验：解释器与 torch
 # ----------------------------------------------------------------------------
-Write-Host '=== [1/5] 解释器与 torch ==='
+Write-Host '=== [1/6] 解释器与 torch ==='
 & $py -c "import sys;print('python',sys.version.split()[0]);assert sys.version_info[:2]==(3,13),'need py3.13'"
 if ($LASTEXITCODE -ne 0) { throw "[FAIL] python 不是 3.13" }
 & $py -c "import torch;print('torch',torch.__version__);assert torch.__version__=='2.16.0+xpu',torch.__version__"
 if ($LASTEXITCODE -ne 0) { throw "[FAIL] torch 不是 2.16.0+xpu，先升级 torch 再跑本脚本" }
 
 # ----------------------------------------------------------------------------
-# 2. 前置校验：产物齐不齐
+# 1b. 版本三角：pin / 官方包 / provider 锚
 # ----------------------------------------------------------------------------
 Write-Host ''
-Write-Host '=== [2/5] 产物清单 ==='
+Write-Host '=== [2/6] 版本三角（pin / 官方 comfy-aimdo / provider 锚） ==='
+$reqFile = Join-Path $ComfyRoot 'ComfyUI\requirements.txt'
+if (-not (Test-Path $reqFile)) { throw "[FAIL] 找不到 $reqFile" }
+$pinAimdo = (Select-String -Path $reqFile -Pattern '^comfy-aimdo==' | Select-Object -First 1).Line
+if (-not $pinAimdo) { throw "[FAIL] requirements.txt 里没有 comfy-aimdo 的 pin" }
+$pinAimdo = $pinAimdo.Split('==')[1].Trim()
+$pinKitchen = (Select-String -Path $reqFile -Pattern '^comfy-kitchen==' | Select-Object -First 1).Line
+if ($pinKitchen) { $pinKitchen = $pinKitchen.Split('==')[1].Trim() }
+Write-Host "  ComfyUI pin : comfy-aimdo==$pinAimdo  comfy-kitchen==$pinKitchen"
+
+# 官方包必须是 pins 版本，且不能含 XPU 代码（含则说明被 fork 版覆盖过）
+$spAimdo = Join-Path $ComfyRoot 'python_embeded\Lib\site-packages\comfy_aimdo'
+$officialVer = (& $py -c "import importlib.metadata as md;print(md.version('comfy-aimdo'))") 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $officialVer) { $officialVer = 'MISSING' }
+$contaminated = (Test-Path (Join-Path $spAimdo 'aimdo_xpu.dll')) -or (Test-Path (Join-Path $spAimdo 'native_owner.py'))
+Write-Host "  已装官方包 : comfy-aimdo $officialVer"
+if ($officialVer -eq $pinAimdo -and -not $contaminated) {
+    Write-Host '  [ok] 官方 comfy-aimdo 与 pin 一致，且无 XPU 覆盖残留'
+    $needFixOfficialAimdo = $false
+} else {
+    if ($contaminated) {
+        Write-Warning '  官方包目录里有 aimdo_xpu.dll / native_owner.py：这是把本仓库编的 comfy_aimdo 当官方包装了的典型症状'
+        Write-Warning '  XPU 接管会在 prestartup 前就报 "submodules were imported before takeover"'
+    }
+    Write-Host "  [fix] 需要恢复官方 comfy-aimdo==$pinAimdo（--no-deps，从 PyPI）"
+    $needFixOfficialAimdo = $true
+}
+
+# ----------------------------------------------------------------------------
+# 2. 前置校验：产物齐不齐（不含 comfy-aimdo 本体）
+# ----------------------------------------------------------------------------
+Write-Host ''
+Write-Host '=== [3/6] 产物清单 ==='
 $needWheels = @(
-    @{ pattern = 'omni_xpu_kernel-*.whl';              label = 'kernel' },
-    @{ pattern = 'comfy_kitchen-0.2.45-*.whl';         label = 'comfy-kitchen 0.2.45' },
-    @{ pattern = 'comfy_kitchen_xpu_runtime-0.2.45-*.whl'; label = 'kitchen provider 0.2.45' },
-    @{ pattern = 'comfy_aimdo-0.6.2-*.whl';            label = 'comfy-aimdo 0.6.2' },
-    @{ pattern = 'comfy_aimdo_xpu_runtime-0.6.2-*.whl';label = 'aimdo provider 0.6.2' }
+    @{ pattern = 'omni_xpu_kernel-*.whl';                  label = 'kernel' },
+    @{ pattern = "comfy_kitchen-$pinKitchen-*.whl";        label = "comfy-kitchen $pinKitchen" },
+    @{ pattern = "comfy_kitchen_xpu_runtime-$pinKitchen-*.whl"; label = "kitchen provider $pinKitchen" },
+    @{ pattern = "comfy_aimdo_xpu_runtime-$pinAimdo-*.whl"; label = "aimdo provider $pinAimdo" }
 )
 $resolved = @{}
 foreach ($n in $needWheels) {
     $f = Get-ChildItem -Path $DistDir -Filter $n.pattern -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $f) { throw "[FAIL] 缺 wheel：$($n.pattern)（$($n.label)）" }
     $resolved[$n.label] = $f.FullName
-    Write-Host ("  [ok] {0,-26} {1}" -f $n.label, $f.Name)
+    Write-Host ("  [ok] {0,-28} {1}" -f $n.label, $f.Name)
 }
+Write-Host '  [note] 官方 comfy-aimdo 不从 dist 取，永远从 PyPI 装 pin 版本'
 
 $needZips = @(
     @{ pattern = 'ComfyUI-OmniXPU-*.zip';      dir = 'ComfyUI-OmniXPU' },
@@ -94,7 +131,7 @@ $needZips = @(
 foreach ($n in $needZips) {
     $f = Get-ChildItem -Path $DistDir -Filter $n.pattern -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $f) { throw "[FAIL] 缺节点包：$($n.pattern)" }
-    Write-Host ("  [ok] {0,-26} {1}" -f $n.dir, $f.Name)
+    Write-Host ("  [ok] {0,-28} {1}" -f $n.dir, $f.Name)
     $resolved["zip:$($n.dir)"] = $f.FullName
 }
 
@@ -117,7 +154,7 @@ if ($DryRun) {
 # 3. 备份现状
 # ----------------------------------------------------------------------------
 Write-Host ''
-Write-Host '=== [3/5] 备份现状 ==='
+Write-Host '=== [4/6] 备份现状 ==='
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $bak = Join-Path $BackupRoot "install-$stamp"
 New-Item -ItemType Directory -Force -Path $bak | Out-Null
@@ -130,39 +167,64 @@ Write-Host "  备份落点：$bak"
 # 4. 安装
 # ----------------------------------------------------------------------------
 Write-Host ''
-Write-Host '=== [4/5] 安装 wheel ==='
-Write-Host '  -- kernel（--no-deps --force-reinstall）'
-& $py -m pip install --no-deps --force-reinstall $resolved['kernel']
+Write-Host '=== [5/6] 安装 ==='
+Write-Host '  -- kernel（--no-deps）'
+& $py -m pip install --no-deps --ignore-installed $resolved['kernel']
 if ($LASTEXITCODE -ne 0) { throw '[FAIL] kernel 安装失败' }
 
-Write-Host '  -- comfy-kitchen 0.2.45 + kitchen provider'
-& $py -m pip install --no-deps --force-reinstall $resolved['comfy-kitchen 0.2.45'] $resolved['kitchen provider 0.2.45']
+Write-Host "  -- comfy-kitchen $pinKitchen + kitchen provider"
+& $py -m pip install --no-deps --ignore-installed $resolved["comfy-kitchen $pinKitchen"] $resolved["kitchen provider $pinKitchen"]
 if ($LASTEXITCODE -ne 0) { throw '[FAIL] kitchen 安装失败' }
 
-Write-Host '  -- comfy-aimdo 0.6.2 + aimdo provider'
-& $py -m pip install --no-deps --force-reinstall $resolved['comfy-aimdo 0.6.2'] $resolved['aimdo provider 0.6.2']
-if ($LASTEXITCODE -ne 0) { throw '[FAIL] aimdo 安装失败' }
+Write-Host "  -- 官方 comfy-aimdo==$pinAimdo（只装这一个，绝不装本仓库编的 comfy_aimdo）"
+if ($needFixOfficialAimdo) {
+    & $py -m pip install --no-deps --ignore-installed "comfy-aimdo==$pinAimdo"
+    if ($LASTEXITCODE -ne 0) { throw '[FAIL] 官方 comfy-aimdo 恢复失败' }
+} else {
+    Write-Host '     [skip] 已是 pin 版本'
+}
+
+Write-Host "  -- aimdo provider $pinAimdo"
+& $py -m pip install --no-deps --ignore-installed $resolved["aimdo provider $pinAimdo"]
+if ($LASTEXITCODE -ne 0) { throw '[FAIL] aimdo provider 安装失败' }
 
 Write-Host ''
-Write-Host '=== 解压 custom_nodes ==='
+Write-Host '=== 解压 custom_nodes 并补依赖 ==='
 foreach ($n in $needZips) {
     $target = Join-Path $customNodes $n.dir
     if (Test-Path $target) {
         Write-Host "  [skip] 已存在 $($n.dir)（如需覆盖请先手动移走）"
-        continue
+    } else {
+        Expand-Archive -LiteralPath $resolved["zip:$($n.dir)"] -DestinationPath $customNodes -Force
+        if (-not (Test-Path (Join-Path $target '__init__.py'))) {
+            throw "[FAIL] $($n.dir) 解压后缺 __init__.py"
+        }
+        Write-Host "  [ok] $($n.dir)"
     }
-    Expand-Archive -LiteralPath $resolved["zip:$($n.dir)"] -DestinationPath $customNodes -Force
-    if (-not (Test-Path (Join-Path $target '__init__.py'))) {
-        throw "[FAIL] $($n.dir) 解压后缺 __init__.py"
+
+    # 节点自带 requirements 的，必须补装（ComfyUI 本体 requirements 不含这些）
+    $rq = Join-Path $target 'requirements.txt'
+    if (Test-Path $rq) {
+        Write-Host "     -- pip install -r $($n.dir)\requirements.txt"
+        & $py -m pip install -r $rq
+        if ($LASTEXITCODE -ne 0) { throw "[FAIL] $($n.dir) 依赖安装失败" }
     }
-    Write-Host "  [ok] $($n.dir)"
+}
+
+# nunchaku 的 __init__.py 顶层 import nunchaku_torch，包体在节点目录内，
+# 必须 editable 安装一次才能进 sys.path（光拷目录跑不起来）。
+$nunDir = Join-Path $customNodes 'ComfyUI-nunchaku-XPU'
+if (Test-Path (Join-Path $nunDir 'pyproject.toml')) {
+    Write-Host '  -- nunchaku 包体 editable 安装（暴露 nunchaku_torch）'
+    & $py -m pip install --no-deps --no-build-isolation -e $nunDir
+    if ($LASTEXITCODE -ne 0) { throw '[FAIL] nunchaku editable 安装失败' }
 }
 
 # ----------------------------------------------------------------------------
 # 5. 装后复核
 # ----------------------------------------------------------------------------
 Write-Host ''
-Write-Host '=== [5/5] 复核 ==='
+Write-Host '=== [6/6] 复核 ==='
 & $py -c @"
 import importlib.metadata as md
 for name in ('omni-xpu-kernel','comfy-kitchen','comfy-kitchen-xpu-runtime','comfy-aimdo','comfy-aimdo-xpu-runtime'):
@@ -173,9 +235,11 @@ for name in ('omni-xpu-kernel','comfy-kitchen','comfy-kitchen-xpu-runtime','comf
 "@
 if ($LASTEXITCODE -ne 0) { throw '[FAIL] 复核失败' }
 
-& $py -c "import omnixpu" 2>$null
-Get-ChildItem (Join-Path $customNodes 'ComfyUI-OmniXPU') -Filter 'provider.json' -Recurse -ErrorAction SilentlyContinue |
-    ForEach-Object { Write-Host "  provider manifest: $($_.FullName)" }
+# 官方包纯度复核：装完必须还是纯上游
+if ((Test-Path (Join-Path $spAimdo 'aimdo_xpu.dll')) -or (Test-Path (Join-Path $spAimdo 'native_owner.py'))) {
+    throw '[FAIL] 官方 comfy_aimdo 目录里又出现了 XPU 文件，说明被 fork 版覆盖'
+}
+Write-Host '  [ok] 官方 comfy_aimdo 保持纯上游'
 
 Write-Host ''
 Write-Host '=== 完成 ==='

@@ -25,7 +25,7 @@ ComfyUI 侧 Intel XPU 组件的自建出包仓库：目标是 Intel 官方仓库
 | `sycl-tla` | `intel/sycl-tla` @ `2fc09973` | 仅编译依赖 |
 | `ComfyUI-OmniXPU` | `intel/llm-scaler` | 目录 zip，拷进 `custom_nodes` |
 | `comfy-kitchen-xpu` | `xiangyuT/comfy-kitchen-xpu` | canonical wheel + provider wheel `0.2.45` |
-| `comfy-aimdo-xpu` | `xiangyuT/comfy-aimdo-xpu` | `aimdo_xpu.dll` + canonical `0.6.2` + provider wheel `0.6.2` |
+| `comfy-aimdo-xpu` | `xiangyuT/comfy-aimdo-xpu` | `aimdo_xpu.dll` + canonical `0.6.2` + provider wheel `0.6.2`（**只装 provider，canonical 只做构建输入**） |
 | `ComfyUI-GGUF-XPU` | `xiangyuT/ComfyUI-GGUF-XPU` | 目录 zip，纯 Python |
 | `ComfyUI-nunchaku-XPU` | `xiangyuT/ComfyUI-nunchaku-XPU` | 目录 zip，纯 Python |
 | `comfy-mono-decode-xpu` | `xiangyuT/comfy-mono-decode-xpu` | 目录 zip，纯 Python |
@@ -77,21 +77,24 @@ gh workflow run providers.yml -R ayi3030/arc-bmg-comfyui-xpu
 gh workflow run nodes.yml     -R ayi3030/arc-bmg-comfyui-xpu
 ```
 
-产物在 Actions 的 artifact 里：`kernel-wheel`、`aimdo-wheels`、`kitchen-wheels`、`node-packages`。
+产物在 Actions 的 artifact 里：`kernel-wheel`、`aimdo-provider-wheel`、`kitchen-wheels`、`node-packages`。
 
 ## 本地安装
 
 ```powershell
+# 先装实验副本（E:\AIwork\ComfyUI_xpu_latest），验证通过后再对现役跑同一条命令
 # 先只校验，不动手
 powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
-    -ComfyRoot "E:\AIwork\ComfyUI_windows_portable" -DistDir "E:\AIwork\_xpu_build_env\dist" -DryRun
+    -ComfyRoot "E:\AIwork\ComfyUI_xpu_latest" -DistDir "E:\AIwork\_xpu_build_env\dist" -DryRun
 
 # 确认无误再真装
 powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
-    -ComfyRoot "E:\AIwork\ComfyUI_windows_portable" -DistDir "E:\AIwork\_xpu_build_env\dist"
+    -ComfyRoot "E:\AIwork\ComfyUI_xpu_latest" -DistDir "E:\AIwork\_xpu_build_env\dist"
 ```
 
-脚本会先校验 python 3.13 / torch `2.16.0+xpu` / 5 个 wheel 与 4 个 zip 是否齐全 / 有无旧 SolAttn 残留，全部通过才动手；动手前把 `pip freeze` 和 `custom_nodes` 清单落到 `_backup\install-<时间戳>\`，装完逐项复核版本。
+脚本会先校验 python 3.13 / torch `2.16.0+xpu` / 4 个 wheel 与 4 个 zip 是否齐全 / 有无旧 SolAttn 残留，全部通过才动手；动手前把 `pip freeze` 和 `custom_nodes` 清单落到 `_backup\install-<时间戳>\`，装完逐项复核版本。
+
+**官方 `comfy-aimdo` 一律不覆盖**：脚本从 `ComfyUI\requirements.txt` 读 pin（0.50.0 是 `comfy-aimdo==0.6.2`），发现已装版本不等于 pin、或 `site-packages\comfy_aimdo` 里出现 `aimdo_xpu.dll` / `native_owner.py`（说明被本仓库编的 canonical 包覆盖过），就从 PyPI 装回 `--no-deps` 的 pin 版本，只额外装 provider。节点 zip 解压后会自动补 `requirements.txt`，nunchaku 再做一次 `-e` editable 安装（它的包体在节点目录内）。
 
 启动 bat 需要：
 

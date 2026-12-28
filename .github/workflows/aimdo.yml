@@ -1,8 +1,12 @@
 name: build-aimdo
 
 # 产出
-#   comfy_aimdo-0.6.2-*.whl              （canonical 包，内含 aimdo_xpu.dll）
-#   comfy_aimdo_xpu_runtime-0.6.2-*.whl  （provider，锚 ["0.6.2"]）
+#   comfy_aimdo_xpu_runtime-0.6.2-*.whl  （provider，锚 ["0.6.2"]）—— 唯一交付物
+#
+# 注意：本 job 里还会编出 comfy_aimdo-0.6.2-*.whl（内含 aimdo_xpu.dll），
+#   那只是 provider 的构建输入（provider 的 _vendor/comfy_aimdo 取自它），
+#   **不安装到 ComfyUI**。官方 comfy-aimdo 必须保持 ComfyUI requirements.txt 的 pin 版本，
+#   覆盖它会让 XPU 接管在 prestartup 前就报 "submodules were imported before takeover"。
 # 编译命令照抄 upstream scripts/build-windows-xpu.cmd，只改环境准备段（conda oneAPI 布局）
 
 on:
@@ -154,6 +158,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aimdo-wheels
-          path: D:\b\wheels\*.whl
+          name: aimdo-provider-wheel
+          # 只上传 provider：canonical wheel 是构建输入，上传会诱导别人把它装成官方包
+          path: D:\b\wheels\comfy_aimdo_xpu_runtime-*.whl
           if-no-files-found: warn
