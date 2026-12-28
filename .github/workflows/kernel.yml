@@ -2,7 +2,7 @@ name: build-omni-kernel
 
 # 产出 omni_xpu_kernel wheel（bmg / torch 2.16.0+xpu / py3.13）
 # 契约来源：intel/llm-scaler 的 omni/omni_xpu_kernel/WHL_BUILD_INSTALL.md 第 6 节
-# 版本锁改动由 scripts/apply-locks.ps1 落地，仅两处声明
+# 版本锁改动由 scripts/apply-locks.ps1 落地，仅三处声明
 
 on:
   workflow_dispatch:
@@ -106,7 +106,7 @@ jobs:
           if ((git -C $tla status --short)) { throw 'sycl-tla checkout must be clean' }
           Write-Host "sycl-tla $(git -C $tla rev-parse HEAD)"
 
-      - name: apply version locks (2 declarations only)
+      - name: apply version locks (3 declarations only)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'

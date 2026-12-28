@@ -45,7 +45,7 @@ Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 
 scripts/
   build-kernel.cmd         # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
   build-aimdo.cmd          # 编译/链接照抄 upstream build-windows-xpu.cmd
-  apply-locks.ps1          # kernel 的 torch minor 白名单（一处声明）
+  apply-locks.ps1          # kernel 的三处版本锁声明（白名单 + C++ 标准 + CUTE 诊断抑制）
   apply-aimdo-locks.ps1    # aimdo 的一处版本号口径改动
   apply-kitchen-locks.ps1  # kitchen 的一处版本号声明改动
   verify_kitchen_wheels.py # 断言 canonical 版本与 provider 锚
@@ -53,17 +53,18 @@ scripts/
 versions.yaml              # 全部 pin 与产物清单
 ```
 
-## 版本锁改动（全部，一共三处）
+## 版本锁改动（全部，一共五处）
 
-| 文件 | 改动 |
-|---|---|
-| `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` |
-| `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） |
-| `comfy-kitchen/pyproject.toml` | `version = "0.2.41"` → `"0.2.45"`（版本号是对齐口径，不是实现版本） |
+| 文件 | 改动 | 依据 |
+|---|---|---|
+| `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` | 上游白名单只写到 2.14 |
+| `omni_xpu_kernel/setup.py` `get_torch_cxx_standard` | `"2.14","2.15","2.16"` 走 `c++20`（其余仍 `c++17`） | torch 2.16 的 `torch/all.h` 用 `#error` 硬性要求 `_MSVC_LANG >= 202002L` |
+| `omni_xpu_kernel/setup.py` Windows CUTE 编译参数 | 在 `-Wno-ignored-attributes`、`-Wno-deprecated-declarations` 后追加 `-Wno-invalid-specialization` | MSVC 14.52 STL 给 `std::is_reference` 打了 `_Clang::__no_specializations__`；CUTE 的 `array_subbyte.hpp` 对该模板做偏特化，clang 发 `warn_invalid_specialization`（DefaultError，属 `invalid-specialization` 组），该开关可关闭 |
+| `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） | 版本号锚 |
+| `comfy-kitchen/pyproject.toml` | `version = "0.2.41"` → `"0.2.45"`（版本号是对齐口径，不是实现版本） | 对齐 ComfyUI 0.50.0 的 kitchen 版本 |
 
-除此之外不改任何上游代码。
+除此之外不改任何上游代码。kernel 的 `setup.py` 两处改动必须成对：C++17 下 torch 2.16 头文件直接 `#error`；C++20 下 CUTE 的 `is_reference` 偏特化被 clang 当错误，需 `-Wno-invalid-specialization` 抑制。
 
-kernel 的 `setup.py` 里 `get_torch_cxx_standard` 保持上游原样：`"c++20" if torch_minor == "2.14" else "c++17"`，即 2.15/2.16 走 **c++17**。2026-12-27 首轮我把它改成 `>= (2,14)`，让 2.15/2.16 走 c++20，结果 CUTE 的 `array_subbyte.hpp` 在 c++20 下触发 MSVC 14.52 的 `_Clang::__no_specializations__`（`std::is_reference` 特化被禁），编译直接失败。torch 2.x 的 ABI 是 c++17，历史上 2.15 也是 c++17 编出来跑通的。
 
 ## 怎么跑
 
