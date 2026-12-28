@@ -77,11 +77,10 @@ Write-Host ''
 Write-Host '=== [2/6] 版本三角（pin / 官方 comfy-aimdo / provider 锚） ==='
 $reqFile = Join-Path $ComfyRoot 'ComfyUI\requirements.txt'
 if (-not (Test-Path $reqFile)) { throw "[FAIL] 找不到 $reqFile" }
-$pinAimdo = (Select-String -Path $reqFile -Pattern '^comfy-aimdo==' | Select-Object -First 1).Line
+$pinAimdo = ((Select-String -Path $reqFile -Pattern '^comfy-aimdo==' | Select-Object -First 1).Line -split '==')[-1].Trim()
 if (-not $pinAimdo) { throw "[FAIL] requirements.txt 里没有 comfy-aimdo 的 pin" }
-$pinAimdo = $pinAimdo.Split('==')[1].Trim()
-$pinKitchen = (Select-String -Path $reqFile -Pattern '^comfy-kitchen==' | Select-Object -First 1).Line
-if ($pinKitchen) { $pinKitchen = $pinKitchen.Split('==')[1].Trim() }
+$pinKitchen = ((Select-String -Path $reqFile -Pattern '^comfy-kitchen==' | Select-Object -First 1).Line -split '==')[-1].Trim()
+if (-not $pinKitchen) { throw "[FAIL] requirements.txt 里没有 comfy-kitchen 的 pin" }
 Write-Host "  ComfyUI pin : comfy-aimdo==$pinAimdo  comfy-kitchen==$pinKitchen"
 
 # 官方包必须是 pins 版本，且不能含 XPU 代码（含则说明被 fork 版覆盖过）
