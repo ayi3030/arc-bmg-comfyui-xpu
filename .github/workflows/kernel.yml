@@ -21,8 +21,18 @@ jobs:
   build:
     runs-on: windows-2025
     timeout-minutes: 330
+    env:
+      ONEDNN_SHA: 03c022d3ffdcee958cfacbe720048e725fdf644c
     steps:
       - uses: actions/checkout@v4
+
+      - name: runner spec
+        shell: pwsh
+        run: |
+          Write-Host "LOGICAL_PROCESSORS: $env:NUMBER_OF_PROCESSORS"
+          $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB
+          Write-Host ("RAM_GB: {0:N1}" -f $ram)
+          Get-PSDrive D | Select-Object Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}} | Format-Table -AutoSize
 
       - uses: actions/setup-python@v5
         with:
@@ -104,6 +114,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "apply-locks failed with $LASTEXITCODE" }
           git -C 'D:\b\llm-scaler' --no-pager diff --stat
           git -C 'D:\b\llm-scaler' --no-pager diff
+
+      - name: cache oneDNN install (keyed by pin)
+        uses: actions/cache@v4
+        with:
+          path: D:\b\onednn-install
+          key: onednn-win2025-${{ env.ONEDNN_SHA }}-v1
 
       - name: build wheel (single cmd session)
         shell: pwsh

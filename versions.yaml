@@ -57,8 +57,8 @@ components:
     commit: f0c819df483e7db89da8535b1e0d6e2f80eb91fa
     source_version: 0.2.41      # 仓库内实现树的实际版本
     provider_version: 0.2.45    # 对齐 ComfyUI 0.50.0 的元数据版本
-    anchor: ["0.2.42", "0.2.43", "0.2.44", "0.2.45"]
-    form: python provider wheel (py3-none-any)
+    anchor: ["0.2.45"]          # provider 的 compatible_versions 由 source_version 推出，单档
+    form: canonical wheel + provider wheel（均 py3-none-any）
 
   aimdo:
     repo: https://github.com/xiangyuT/comfy-aimdo-xpu
