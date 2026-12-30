@@ -1,5 +1,5 @@
 diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
-index 43efd84..df263b2 100644
+index 43efd84..13535de 100644
 --- a/src/hostbuf-file-reader.c
 +++ b/src/hostbuf-file-reader.c
 @@ -145,7 +145,7 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
@@ -7,7 +7,34 @@ index 43efd84..df263b2 100644
                  post_reclaim_deficit = budget_deficit(chunk);
                  if (post_reclaim_deficit > 0) {
 -                    vbars_request_reclaim(post_reclaim_deficit);
-+                    vbars_free(post_reclaim_deficit);
++                    vbars_free_synchronized(post_reclaim_deficit);
                  }
              }
              meas_fit = fit_deficit;
+diff --git a/src/model-vbar.c b/src/model-vbar.c
+index 05e781c..7e9bb16 100644
+--- a/src/model-vbar.c
++++ b/src/model-vbar.c
+@@ -874,6 +874,10 @@ static size_t vbars_free_synchronized_except(ssize_t size,
+     return pages_needed;
+ }
+ 
++size_t vbars_free_synchronized(ssize_t size) {
++    return vbars_free_synchronized_except(size, NULL);
++}
++
+ static size_t vbar_freeze_model_candidates(
+     uint64_t identity, size_t first, size_t last, size_t pages_needed,
+     VbarEvictionCandidate *candidates, size_t capacity) {
+diff --git a/src/plat.h b/src/plat.h
+index 419cd06..2e3ba73 100644
+--- a/src/plat.h
++++ b/src/plat.h
+@@ -316,6 +316,7 @@ size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
+ size_t vbars_free_retired(ssize_t size);
+ size_t vbars_free_all_retired(void);
+ void vbars_request_reclaim(ssize_t size);
++size_t vbars_free_synchronized(ssize_t size);
+ void vbars_request_pressure_recheck(ssize_t size);
+ SHARED_EXPORT
+ bool vbar_unpin_stream(void *devctx, void *vbar, uint64_t offset, uint64_t size,
