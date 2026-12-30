@@ -1,5 +1,5 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..23eef6b 100644
+index 0015974..faa9bad 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
 @@ -1,4 +1,6 @@
@@ -110,11 +110,42 @@ index 0015974..23eef6b 100644
  AimdoCudaDispatch g_cuda{};
  PFN_deviceGetProperties g_device_get_properties = nullptr;
  
+@@ -1467,6 +1516,30 @@ uint64_t aimdo_xpu_retire_token_current(void *queue_pointer, int device) {
+     return token;
+ }
+ 
++void aimdo_xpu_queue_wait_diag(const char *tag) {
++    std::vector<std::shared_ptr<sycl::queue>> queues;
++    {
++        std::lock_guard<std::mutex> guard(g_retire_mutex);
++        for (size_t index = 0; index < g_retire_queue_count; ++index) {
++            if (g_retire_queues[index].queue) {
++                queues.push_back(g_retire_queues[index].queue);
++            }
++        }
++    }
++    const auto start = std::chrono::steady_clock::now();
++    for (auto &queue : queues) {
++        try {
++            queue->wait();
++        } catch (...) {
++        }
++    }
++    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++                             std::chrono::steady_clock::now() - start).count();
++    std::fprintf(stderr, "retire diag(%s): queue_wait %lld ms for %zu queues\n",
++                 tag ? tag : "?", (long long)elapsed, queues.size());
++    std::fflush(stderr);
++}
++
+ /* Snapshot independently completed generations.  Normal unpin batching never
+  * waits. A force poll is used only by an owner-side pressure scan and closes
+  * partial batches so a later retry can reclaim them. */
 diff --git a/src/model-vbar.c b/src/model-vbar.c
-index 05e781c..36735cd 100644
+index 05e781c..d360cd5 100644
 --- a/src/model-vbar.c
 +++ b/src/model-vbar.c
-@@ -755,6 +755,32 @@ static size_t vbar_commit_candidates(VbarEvictionCandidate *candidates,
+@@ -755,6 +755,41 @@ static size_t vbar_commit_candidates(VbarEvictionCandidate *candidates,
      return freed;
  }
  
@@ -144,10 +175,19 @@ index 05e781c..36735cd 100644
 +    aimdo_xpu_retire_diag(tag);
 +}
 +
++static void vbar_queue_wait_once(const char *tag) {
++    static int done;
++    if (done) {
++        return;
++    }
++    done = 1;
++    aimdo_xpu_queue_wait_diag(tag);
++}
++
  static size_t vbar_freeze_retired_candidates(
      size_t pages_needed, const uint64_t *completed, size_t completed_count,
      ModelVBAR *preserved, VbarEvictionCandidate *candidates,
-@@ -775,15 +801,33 @@ static size_t vbar_freeze_retired_candidates(
+@@ -775,15 +810,33 @@ static size_t vbar_freeze_retired_candidates(
          if (mv == preserved || mv->pageout_callback) {
              continue;
          }
@@ -184,7 +224,7 @@ index 05e781c..36735cd 100644
                  continue;
              }
              rp->evicting = 1;
-@@ -975,6 +1019,7 @@ static size_t vbars_free_retired_except(ssize_t size,
+@@ -975,6 +1028,7 @@ static size_t vbars_free_retired_except(ssize_t size,
      if (!vbar_async_reclaim_enabled()) {
          return pages_needed;
      }
@@ -192,12 +232,13 @@ index 05e781c..36735cd 100644
      completed_count = aimdo_xpu_retire_snapshot(
          completed, AIMDO_XPU_RETIRE_MAX_QUEUES, true);
      while (pages_needed) {
-@@ -997,9 +1042,17 @@ static size_t vbars_free_retired_except(ssize_t size,
+@@ -997,9 +1051,18 @@ static size_t vbars_free_retired_except(ssize_t size,
          pages_needed -= freed;
      }
  
 +    if (pages_needed && retired_skip.pending) {
 +        vbar_retire_diag("gap-except");
++        vbar_queue_wait_once("gap-except");
 +    }
      if (pages_needed) {
 -        log(DEBUG, "%s: %zu pages still required after non-blocking reclaim\n",
@@ -212,7 +253,7 @@ index 05e781c..36735cd 100644
      }
  
      return pages_needed;
-@@ -1062,6 +1115,7 @@ size_t vbars_free_all_retired(void) {
+@@ -1062,6 +1125,7 @@ size_t vbars_free_all_retired(void) {
      if (!vbar_async_reclaim_enabled()) {
          return 0;
      }
@@ -220,12 +261,13 @@ index 05e781c..36735cd 100644
      completed_count = aimdo_xpu_retire_snapshot(
          completed, AIMDO_XPU_RETIRE_MAX_QUEUES, true);
      for (;;) {
-@@ -1080,6 +1134,16 @@ size_t vbars_free_all_retired(void) {
+@@ -1080,6 +1144,17 @@ size_t vbars_free_all_retired(void) {
              break;
          }
      }
 +    if (retired_skip.pending) {
 +        vbar_retire_diag("gap-all");
++        vbar_queue_wait_once("gap-all");
 +    }
 +    log(DEBUG, "%s: freed=%zu completed_q=%zu vbars=%zu scanned=%zu "
 +        "unmapped=%zu pinned=%zu consumer=%zu evicting=%zu retire_pending=%zu "
@@ -238,14 +280,15 @@ index 05e781c..36735cd 100644
  }
  #endif
 diff --git a/src/plat.h b/src/plat.h
-index 419cd06..61a53eb 100644
+index 419cd06..1708075 100644
 --- a/src/plat.h
 +++ b/src/plat.h
-@@ -310,6 +310,7 @@ uint64_t vbars_analyze(void *devctx, bool only_dirty);
+@@ -310,6 +310,8 @@ uint64_t vbars_analyze(void *devctx, bool only_dirty);
  /* dispatch.cpp: per-queue retirement tokens for non-blocking reclaim */
  bool aimdo_xpu_register_consumer_queue(void *queue, int device);
  uint64_t aimdo_xpu_retire_token_current(void *queue, int device);
 +void aimdo_xpu_retire_diag(const char *tag);
++void aimdo_xpu_queue_wait_diag(const char *tag);
  size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
                                   bool force_submit);
  /* model_vbar.c */
