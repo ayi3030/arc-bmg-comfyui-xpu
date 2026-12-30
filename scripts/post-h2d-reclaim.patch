@@ -1,0 +1,63 @@
+diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
+index ec206ec..c9cbff9 100644
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -92,6 +92,10 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+     }
+ 
+     while (size) {
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        ssize_t post_fit = 0;
++        uint64_t copy_t0 = 0;
++#endif
+         HostbufFileReaderSlot *slot = g_devctx->_hostbuf_file_reader_active < 0 ? NULL :
+             &g_devctx->_hostbuf_file_reader_slots[g_devctx->_hostbuf_file_reader_active];
+ 
+@@ -156,6 +160,12 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+         }
+ #endif
+ 
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        if (!write) {
++            copy_t0 = GetTickCount64();
++        }
++#endif
++
+         CUresult copy_result = write ? cuMemcpyDtoHAsync(buffer, (CUdeviceptr)device_ptr, chunk, (CUstream)stream) :
+                                       cuMemcpyHtoDAsync((CUdeviceptr)device_ptr, buffer, chunk, (CUstream)stream);
+         if (!CHECK_CU(copy_result)) {
+@@ -165,6 +175,34 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+             return false;
+         }
+ 
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        /* The copy above is synchronous: it returns only after the queue has
++         * drained this transfer. Every consumer fence submitted before it has
++         * completed, so the retire tokens recorded on those pages are finally
++         * evaluable. Reclaim the remaining shortage now, while a release is
++         * still possible, instead of carrying it into the next copy, which can
++         * only offer it to the driver. */
++        if (!write && !aimdo_stream_reclaim_disabled()) {
++            size_t remaining_pages = 0;
++
++            post_fit = budget_deficit(0);
++            if (post_fit > 0) {
++                remaining_pages = vbars_free_retired(post_fit);
++            }
++            if (aimdo_stream_reclaim_trace_enabled()) {
++                fprintf(stderr,
++                        "[AIMDO XPU RECLAIM] op=post_h2d destination=%p "
++                        "size=%zu fit_deficit=%lld remaining_pages=%zu "
++                        "deficit_after=%lld elapsed_ms=%llu\n",
++                        (void *)(uintptr_t)device_ptr, chunk,
++                        (long long)post_fit, remaining_pages,
++                        (long long)budget_deficit(0),
++                        (unsigned long long)(GetTickCount64() - copy_t0));
++                fflush(stderr);
++            }
++        }
++#endif
++
+         if (write) {
+             CUresult sync_result = cuCtxSynchronize();
+             if (!CHECK_CU(sync_result)) {
