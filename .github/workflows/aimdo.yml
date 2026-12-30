@@ -16,6 +16,7 @@ on:
       - 'scripts/build-aimdo.cmd'
       - 'scripts/apply-aimdo-locks.ps1'
       - 'scripts/ur-ddi-probe.patch'
+      - 'scripts/native-handle-match.patch'
       - 'versions.yaml'
       - '.github/workflows/aimdo.yml'
 
@@ -96,6 +97,9 @@ jobs:
           git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\ur-ddi-probe.patch"
           if ($LASTEXITCODE -ne 0) { throw 'apply ur-ddi-probe.patch failed' }
           Write-Host "applied ur-ddi-probe.patch"
+          git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\native-handle-match.patch"
+          if ($LASTEXITCODE -ne 0) { throw 'apply native-handle-match.patch failed' }
+          Write-Host "applied native-handle-match.patch"
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
       - name: apply aimdo version lock (1 place)
