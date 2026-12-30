@@ -89,9 +89,9 @@ jobs:
           git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\post-h2d-reclaim.patch"
           if ($LASTEXITCODE -ne 0) { throw 'apply post-h2d-reclaim.patch failed' }
           Write-Host "applied post-h2d-reclaim.patch"
-          git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\diagnose-retired-skip.patch"
-          if ($LASTEXITCODE -ne 0) { throw 'apply diagnose-retired-skip.patch failed' }
-          Write-Host "applied diagnose-retired-skip.patch"
+          git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\retire-drain-retry.patch"
+          if ($LASTEXITCODE -ne 0) { throw 'apply retire-drain-retry.patch failed' }
+          Write-Host "applied retire-drain-retry.patch"
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
       - name: apply aimdo version lock (1 place)

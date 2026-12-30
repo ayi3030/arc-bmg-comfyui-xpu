@@ -1,0 +1,252 @@
+diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
+index 0015974..a75f4cb 100644
+--- a/src-xpu/dispatch.cpp
++++ b/src-xpu/dispatch.cpp
+@@ -1,4 +1,6 @@
+ extern "C" {
++
++
+ #include "gpu_dispatch.h"
+ }
+ 
+@@ -15,6 +17,7 @@ extern "C" {
+ #include <sycl/sycl.hpp>
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <atomic>
+ #include <cstdio>
+ #include <cstdint>
+@@ -25,6 +28,7 @@ extern "C" {
+ #include <mutex>
+ #include <optional>
+ #include <string>
++#include <thread>
+ #include <unordered_map>
+ #include <utility>
+ #include <vector>
+@@ -1390,8 +1394,40 @@ bool submit_retire_fence_locked(RetireQueue &retire_queue) {
+ 
+ }  // namespace
+ 
++
+ extern "C" {
+ 
++size_t aimdo_xpu_retire_drain(unsigned timeout_ms) {
++    const auto deadline = std::chrono::steady_clock::now() +
++                          std::chrono::milliseconds(timeout_ms);
++    size_t remaining = 1;
++    for (;;) {
++        {
++            std::lock_guard<std::mutex> guard(g_retire_mutex);
++            remaining = 0;
++            for (size_t index = 0; index < g_retire_queue_count; ++index) {
++                RetireQueue &retire_queue = g_retire_queues[index];
++                poll_retire_queue_locked(retire_queue);
++                if (retire_queue.pending_uses) {
++                    (void)submit_retire_fence_locked(retire_queue);
++                    poll_retire_queue_locked(retire_queue);
++                }
++                for (size_t slot = 0; slot < kRetireFenceSlots; ++slot) {
++                    if (retire_queue.fences[slot].valid) {
++                        remaining++;
++                    }
++                }
++            }
++        }
++        if (!remaining ||
++            std::chrono::steady_clock::now() >= deadline) {
++            return remaining;
++        }
++        std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    }
++}
++
++
+ AimdoCudaDispatch g_cuda{};
+ PFN_deviceGetProperties g_device_get_properties = nullptr;
+ 
+diff --git a/src/model-vbar.c b/src/model-vbar.c
+index 05e781c..2b74f82 100644
+--- a/src/model-vbar.c
++++ b/src/model-vbar.c
+@@ -755,6 +755,27 @@ static size_t vbar_commit_candidates(VbarEvictionCandidate *candidates,
+     return freed;
+ }
+ 
++#ifndef AIMDO_XPU_RETIRE_DRAIN_MS
++#define AIMDO_XPU_RETIRE_DRAIN_MS 20
++#endif
++
++typedef struct {
++    size_t vbars;
++    size_t scanned;
++    size_t unmapped;
++    size_t pinned;
++    size_t consumer;
++    size_t evicting;
++    size_t pending;
++    size_t below_floor;
++} RetiredSkipCounters;
++
++static RetiredSkipCounters retired_skip;
++
++static void retired_skip_reset(void) {
++    retired_skip = (RetiredSkipCounters){0};
++}
++
+ static size_t vbar_freeze_retired_candidates(
+     size_t pages_needed, const uint64_t *completed, size_t completed_count,
+     ModelVBAR *preserved, VbarEvictionCandidate *candidates,
+@@ -775,15 +796,33 @@ static size_t vbar_freeze_retired_candidates(
+         if (mv == preserved || mv->pageout_callback) {
+             continue;
+         }
++        retired_skip.vbars++;
+         floor = mv->watermark < mv->watermark_limit
+             ? mv->watermark : mv->watermark_limit;
++        retired_skip.below_floor += floor;
+         page_nr = mv->nr_pages;
+         while (count < capacity && count < pages_needed && page_nr > floor) {
+             ResidentPage *rp = &mv->residency_map[--page_nr];
+ 
+-            if (!vbar_page_is_mapped(rp) || rp->pin_count ||
+-                vbar_consumer_held(rp) || rp->evicting ||
+-                !vbar_retire_complete(rp, completed, completed_count)) {
++            retired_skip.scanned++;
++            if (!vbar_page_is_mapped(rp)) {
++                retired_skip.unmapped++;
++                continue;
++            }
++            if (rp->pin_count) {
++                retired_skip.pinned++;
++                continue;
++            }
++            if (vbar_consumer_held(rp)) {
++                retired_skip.consumer++;
++                continue;
++            }
++            if (rp->evicting) {
++                retired_skip.evicting++;
++                continue;
++            }
++            if (!vbar_retire_complete(rp, completed, completed_count)) {
++                retired_skip.pending++;
+                 continue;
+             }
+             rp->evicting = 1;
+@@ -975,6 +1014,7 @@ static size_t vbars_free_retired_except(ssize_t size,
+     if (!vbar_async_reclaim_enabled()) {
+         return pages_needed;
+     }
++    retired_skip_reset();
+     completed_count = aimdo_xpu_retire_snapshot(
+         completed, AIMDO_XPU_RETIRE_MAX_QUEUES, true);
+     while (pages_needed) {
+@@ -997,9 +1037,42 @@ static size_t vbars_free_retired_except(ssize_t size,
+         pages_needed -= freed;
+     }
+ 
++    if (pages_needed && retired_skip.pending) {
++        size_t pending_before = retired_skip.pending;
++
++        if (!aimdo_xpu_retire_drain(AIMDO_XPU_RETIRE_DRAIN_MS)) {
++            retired_skip_reset();
++            completed_count = aimdo_xpu_retire_snapshot(
++                completed, AIMDO_XPU_RETIRE_MAX_QUEUES, false);
++            while (pages_needed) {
++                VbarEvictionCandidate candidates[VBAR_EVICTION_BATCH_PAGES];
++                size_t count = vbar_freeze_retired_candidates(
++                    pages_needed, completed, completed_count, preserved,
++                    candidates, VBAR_EVICTION_BATCH_PAGES);
++                size_t freed;
++
++                if (!count) {
++                    break;
++                }
++                freed = vbar_commit_candidates(candidates, count);
++                if (!freed) {
++                    break;
++                }
++                pages_needed -= freed;
++            }
++        }
++        log(DEBUG, "%s: retire drain pending_before=%zu pending_after=%zu "
++            "still_required=%zu\n", __func__, pending_before,
++            retired_skip.pending, pages_needed);
++    }
+     if (pages_needed) {
+-        log(DEBUG, "%s: %zu pages still required after non-blocking reclaim\n",
+-            __func__, pages_needed);
++        log(DEBUG, "%s: %zu pages still required after non-blocking reclaim "
++            "vbars=%zu scanned=%zu unmapped=%zu pinned=%zu consumer=%zu "
++            "evicting=%zu retire_pending=%zu below_floor=%zu\n",
++            __func__, pages_needed, retired_skip.vbars, retired_skip.scanned,
++            retired_skip.unmapped, retired_skip.pinned, retired_skip.consumer,
++            retired_skip.evicting, retired_skip.pending,
++            retired_skip.below_floor);
+     }
+ 
+     return pages_needed;
+@@ -1062,6 +1135,7 @@ size_t vbars_free_all_retired(void) {
+     if (!vbar_async_reclaim_enabled()) {
+         return 0;
+     }
++    retired_skip_reset();
+     completed_count = aimdo_xpu_retire_snapshot(
+         completed, AIMDO_XPU_RETIRE_MAX_QUEUES, true);
+     for (;;) {
+@@ -1080,6 +1154,41 @@ size_t vbars_free_all_retired(void) {
+             break;
+         }
+     }
++    if (retired_skip.pending) {
++        size_t pending_before = retired_skip.pending;
++
++        if (!aimdo_xpu_retire_drain(AIMDO_XPU_RETIRE_DRAIN_MS)) {
++            retired_skip_reset();
++            completed_count = aimdo_xpu_retire_snapshot(
++                completed, AIMDO_XPU_RETIRE_MAX_QUEUES, false);
++            for (;;) {
++                VbarEvictionCandidate candidates[VBAR_EVICTION_BATCH_PAGES];
++                size_t count = vbar_freeze_retired_candidates(
++                    VBAR_EVICTION_BATCH_PAGES, completed, completed_count,
++                    NULL, candidates, VBAR_EVICTION_BATCH_PAGES);
++                size_t freed;
++
++                if (!count) {
++                    break;
++                }
++                freed = vbar_commit_candidates(candidates, count);
++                freed_total += freed;
++                if (!freed) {
++                    break;
++                }
++            }
++        }
++        log(DEBUG, "%s: retire drain pending_before=%zu pending_after=%zu "
++            "freed_total=%zu\n", __func__, pending_before,
++            retired_skip.pending, freed_total);
++    }
++    log(DEBUG, "%s: freed=%zu completed_q=%zu vbars=%zu scanned=%zu "
++        "unmapped=%zu pinned=%zu consumer=%zu evicting=%zu retire_pending=%zu "
++        "below_floor=%zu\n",
++        __func__, freed_total, completed_count, retired_skip.vbars,
++        retired_skip.scanned, retired_skip.unmapped, retired_skip.pinned,
++        retired_skip.consumer, retired_skip.evicting, retired_skip.pending,
++        retired_skip.below_floor);
+     return freed_total;
+ }
+ #endif
+diff --git a/src/plat.h b/src/plat.h
+index 419cd06..5e07a5b 100644
+--- a/src/plat.h
++++ b/src/plat.h
+@@ -310,6 +310,7 @@ uint64_t vbars_analyze(void *devctx, bool only_dirty);
+ /* dispatch.cpp: per-queue retirement tokens for non-blocking reclaim */
+ bool aimdo_xpu_register_consumer_queue(void *queue, int device);
+ uint64_t aimdo_xpu_retire_token_current(void *queue, int device);
++size_t aimdo_xpu_retire_drain(unsigned timeout_ms);
+ size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
+                                  bool force_submit);
+ /* model_vbar.c */
