@@ -1,5 +1,5 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..2365089 100644
+index 0015974..23eef6b 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
 @@ -1,4 +1,6 @@
@@ -25,26 +25,12 @@ index 0015974..2365089 100644
  #include <unordered_map>
  #include <utility>
  #include <vector>
-@@ -1318,23 +1322,46 @@ CUresult xpu_device_get_luid(char *luid, unsigned int *node_mask,
+@@ -1318,23 +1322,32 @@ CUresult xpu_device_get_luid(char *luid, unsigned int *node_mask,
  #endif
  }
  
 +// 1 = complete, 0 = not ready, -1 = query failed
 +static int retire_fence_status(const sycl::event &event) {
-+    try {
-+        ze_event_handle_t native =
-+            event.get_native<sycl::backend::ext_oneapi_level_zero>();
-+        if (native) {
-+            ze_result_t result = zeEventQueryStatus(native);
-+            if (result == ZE_RESULT_SUCCESS) {
-+                return 1;
-+            }
-+            if (result == ZE_RESULT_NOT_READY) {
-+                return 0;
-+            }
-+        }
-+    } catch (...) {
-+    }
 +    try {
 +        if (event.get_info<sycl::info::event::command_execution_status>() ==
 +            sycl::info::event_command_status::complete) {
@@ -79,7 +65,7 @@ index 0015974..2365089 100644
              continue;
          }
          retire_queue.retired_generation = std::max(
-@@ -1390,8 +1417,44 @@ bool submit_retire_fence_locked(RetireQueue &retire_queue) {
+@@ -1390,8 +1403,44 @@ bool submit_retire_fence_locked(RetireQueue &retire_queue) {
  
  }  // namespace
  
