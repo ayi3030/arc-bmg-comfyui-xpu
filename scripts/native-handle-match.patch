@@ -1,8 +1,20 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..15f5d5f 100644
+index 0015974..45cc56b 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
-@@ -73,6 +73,8 @@ struct XpuDeviceState {
+@@ -14,6 +14,11 @@ extern "C" {
+ #include <sycl/ext/oneapi/backend/level_zero.hpp>
+ #include <sycl/sycl.hpp>
+ 
++#if defined(_WIN32) || defined(_WIN64)
++#define NOMINMAX
++#include <windows.h>
++#endif
++
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdio>
+@@ -73,6 +78,8 @@ struct XpuDeviceState {
      uintptr_t source_queue;
      ze_context_handle_t context;
      ze_device_handle_t device;
@@ -11,10 +23,35 @@ index 0015974..15f5d5f 100644
  };
  
  std::mutex g_devices_mutex;
-@@ -1395,14 +1397,62 @@ extern "C" {
+@@ -1395,14 +1402,87 @@ extern "C" {
  AimdoCudaDispatch g_cuda{};
  PFN_deviceGetProperties g_device_get_properties = nullptr;
  
++static ze_result_t query_device_properties(ze_device_handle_t device,
++                                           ze_device_properties_t *properties) {
++#if defined(_WIN32) || defined(_WIN64)
++    typedef ze_result_t(ZE_APICALL *ZeDeviceGetPropertiesFn)(
++        ze_device_handle_t, ze_device_properties_t *);
++    static ZeDeviceGetPropertiesFn entry = []() -> ZeDeviceGetPropertiesFn {
++        HMODULE module = GetModuleHandleA("ze_loader.dll");
++        if (!module) {
++            module = LoadLibraryA("ze_loader.dll");
++        }
++        if (!module) {
++            return nullptr;
++        }
++        return reinterpret_cast<ZeDeviceGetPropertiesFn>(
++            reinterpret_cast<void *>(GetProcAddress(module, "zeDeviceGetProperties")));
++    }();
++    if (!entry) {
++        return ZE_RESULT_ERROR_UNINITIALIZED;
++    }
++    return entry(device, properties);
++#else
++    return zeDeviceGetProperties(device, properties);
++#endif
++}
++
 +std::mutex g_native_handle_mutex;
 +std::unordered_map<void *, int> g_native_handle_cache;
 +
@@ -47,8 +84,8 @@ index 0015974..15f5d5f 100644
 +    }
 +    ze_device_properties_t properties{};
 +    properties.stype = ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES;
-+    if (zeDeviceGetProperties(static_cast<ze_device_handle_t>(native_device),
-+                              &properties) != ZE_RESULT_SUCCESS) {
++    if (query_device_properties(static_cast<ze_device_handle_t>(native_device),
++                                &properties) != ZE_RESULT_SUCCESS) {
 +        return -1;
 +    }
 +    int resolved = -1;
@@ -79,14 +116,14 @@ index 0015974..15f5d5f 100644
  }
  
  void aimdo_xpu_record_native_allocation(size_t size) {
-@@ -1659,6 +1709,17 @@ AIMDO_XPU_EXPORT bool xpu_set_queues(
+@@ -1659,6 +1739,17 @@ AIMDO_XPU_EXPORT bool xpu_set_queues(
              g_devices.push_back(
                  XpuDeviceState{device_ids[i], std::make_shared<sycl::queue>(*queue),
                                 reinterpret_cast<uintptr_t>(queue), context, device});
 +            {
 +                ze_device_properties_t properties{};
 +                properties.stype = ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES;
-+                if (zeDeviceGetProperties(device, &properties) == ZE_RESULT_SUCCESS) {
++                if (query_device_properties(device, &properties) == ZE_RESULT_SUCCESS) {
 +                    g_devices.back().device_prop_id = properties.deviceId;
 +                    for (size_t b = 0; b < sizeof(properties.uuid.id) &&
 +                                       b < sizeof(g_devices.back().device_uuid); ++b) {
@@ -97,7 +134,7 @@ index 0015974..15f5d5f 100644
          }
          g_retire_accepting.store(true, std::memory_order_release);
          // Keep every initial queue in the owned registry before any worker
-@@ -1860,6 +1921,14 @@ AIMDO_XPU_EXPORT bool xpu_get_vmm_stats(
+@@ -1860,6 +1951,14 @@ AIMDO_XPU_EXPORT bool xpu_get_vmm_stats(
      return true;
  }
  
