@@ -1,0 +1,13 @@
+diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
+index 43efd84..df263b2 100644
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -145,7 +145,7 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+                 reclaimed_pages = vbars_free_all_retired();
+                 post_reclaim_deficit = budget_deficit(chunk);
+                 if (post_reclaim_deficit > 0) {
+-                    vbars_request_reclaim(post_reclaim_deficit);
++                    vbars_free(post_reclaim_deficit);
+                 }
+             }
+             meas_fit = fit_deficit;
