@@ -1,0 +1,119 @@
+diff --git a/src-xpu/stubs.c b/src-xpu/stubs.c
+index 24fb153..2c0dc0e 100644
+--- a/src-xpu/stubs.c
++++ b/src-xpu/stubs.c
+@@ -31,6 +31,24 @@ void aimdo_teardown_hooks(void) {
+ }
+ #endif
+ 
++typedef bool (*AimdoNativeTrimCallback)(int device);
++
++static AimdoNativeTrimCallback g_native_trim_callback;
++
++SHARED_EXPORT
++void set_native_trim_callback(AimdoNativeTrimCallback callback) {
++    g_native_trim_callback = callback;
++}
++
++bool aimdo_xpu_trim_native_cache(int device) {
++    AimdoNativeTrimCallback callback = g_native_trim_callback;
++
++    if (!callback) {
++        return false;
++    }
++    return callback(device);
++}
++
+ int aimdo_xpu_current_device(void) {
+     return g_devctx ? g_devctx->_device_id : -1;
+ }
+diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
+index c9cbff9..9e37410 100644
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -139,10 +139,19 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+             ssize_t fit_deficit = budget_deficit(chunk);
+             ssize_t post_reclaim_deficit = fit_deficit;
+             size_t reclaimed_pages = 0;
++            int trimmed = 0;
+ 
+             if (fit_deficit > 0) {
+                 reclaimed_pages = vbars_free_all_retired();
+                 post_reclaim_deficit = budget_deficit(chunk);
++                if (post_reclaim_deficit > 0) {
++                    /* Freed allocator blocks above AIMDO never reach the
++                     * driver, so no VBAR page can answer this shortage. */
++                    trimmed = aimdo_xpu_trim_native_cache(device) ? 1 : 0;
++                    if (trimmed) {
++                        post_reclaim_deficit = budget_deficit(chunk);
++                    }
++                }
+                 if (post_reclaim_deficit > 0) {
+                     vbars_request_reclaim(post_reclaim_deficit);
+                 }
+@@ -151,9 +160,9 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+                 fprintf(stderr,
+                         "[AIMDO XPU RECLAIM] op=pre_h2d destination=%p "
+                         "size=%zu fit_deficit=%lld reclaimed_pages=%zu "
+-                        "post_reclaim_deficit=%lld\n",
++                        "trimmed=%d post_reclaim_deficit=%lld\n",
+                         (void *)(uintptr_t)device_ptr, chunk,
+-                        (long long)fit_deficit, reclaimed_pages,
++                        (long long)fit_deficit, reclaimed_pages, trimmed,
+                         (long long)post_reclaim_deficit);
+                 fflush(stderr);
+             }
+diff --git a/src/model-vbar.c b/src/model-vbar.c
+index de50eac..fd6f87c 100644
+--- a/src/model-vbar.c
++++ b/src/model-vbar.c
+@@ -781,7 +781,16 @@ static void vbar_retire_diag(const char *tag) {
+     aimdo_xpu_retire_diag(tag);
+ }
+ 
+-static int vbar_force_budget = 6;
++static int vbar_force_budget = -1;
++
++static int vbar_force_budget_take(void) {
++    if (vbar_force_budget < 0) {
++        const char *env = getenv("AIMDO_XPU_FORCE_RETIRE");
++
++        vbar_force_budget = env ? atoi(env) : 0;
++    }
++    return vbar_force_budget > 0 ? vbar_force_budget-- : 0;
++}
+ 
+ static size_t vbar_freeze_retired_candidates(
+     size_t pages_needed, const uint64_t *completed, size_t completed_count,
+@@ -1048,8 +1057,7 @@ static size_t vbars_free_retired_except(ssize_t size,
+         size_t advanced = 0;
+ 
+         vbar_retire_diag("gap-except");
+-        if (vbar_force_budget > 0) {
+-            vbar_force_budget--;
++        if (vbar_force_budget_take() > 0) {
+             advanced = aimdo_xpu_retire_force_complete();
+             if (advanced) {
+                 retired_skip_reset();
+@@ -1170,8 +1178,7 @@ size_t vbars_free_all_retired(void) {
+         size_t advanced = 0;
+ 
+         vbar_retire_diag("gap-all");
+-        if (vbar_force_budget > 0) {
+-            vbar_force_budget--;
++        if (vbar_force_budget_take() > 0) {
+             advanced = aimdo_xpu_retire_force_complete();
+             if (advanced) {
+                 retired_skip_reset();
+diff --git a/src/plat.h b/src/plat.h
+index 98de565..65a599c 100644
+--- a/src/plat.h
++++ b/src/plat.h
+@@ -312,6 +312,7 @@ bool aimdo_xpu_register_consumer_queue(void *queue, int device);
+ uint64_t aimdo_xpu_retire_token_current(void *queue, int device);
+ void aimdo_xpu_retire_diag(const char *tag);
+ size_t aimdo_xpu_retire_force_complete(void);
++bool aimdo_xpu_trim_native_cache(int device);
+ size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
+                                  bool force_submit);
+ /* model_vbar.c */
