@@ -1,20 +1,8 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..45cc56b 100644
+index fb850d1..25812b0 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
-@@ -14,6 +14,11 @@ extern "C" {
- #include <sycl/ext/oneapi/backend/level_zero.hpp>
- #include <sycl/sycl.hpp>
- 
-+#if defined(_WIN32) || defined(_WIN64)
-+#define NOMINMAX
-+#include <windows.h>
-+#endif
-+
- #include <algorithm>
- #include <atomic>
- #include <cstdio>
-@@ -73,6 +78,8 @@ struct XpuDeviceState {
+@@ -77,6 +77,8 @@ struct XpuDeviceState {
      uintptr_t source_queue;
      ze_context_handle_t context;
      ze_device_handle_t device;
@@ -23,10 +11,15 @@ index 0015974..45cc56b 100644
  };
  
  std::mutex g_devices_mutex;
-@@ -1395,14 +1402,87 @@ extern "C" {
+@@ -1444,14 +1446,92 @@ void aimdo_xpu_retire_diag(const char *tag) {
  AimdoCudaDispatch g_cuda{};
  PFN_deviceGetProperties g_device_get_properties = nullptr;
  
++#if defined(_WIN32) || defined(_WIN64)
++#define NOMINMAX
++#include <windows.h>
++#endif
++
 +static ze_result_t query_device_properties(ze_device_handle_t device,
 +                                           ze_device_properties_t *properties) {
 +#if defined(_WIN32) || defined(_WIN64)
@@ -69,12 +62,11 @@ index 0015974..45cc56b 100644
 +            if (reinterpret_cast<void *>(state.device) == native_device) {
 +                return state.id;
 +            }
-+        }
+         }
 +        if (g_devices.size() == 1) {
 +            return g_devices.front().id;
-         }
-     }
--    return -1;
++        }
++    }
 +    {
 +        std::lock_guard<std::mutex> guard(g_native_handle_mutex);
 +        auto cached = g_native_handle_cache.find(native_device);
@@ -111,12 +103,13 @@ index 0015974..45cc56b 100644
 +    if (resolved >= 0) {
 +        std::lock_guard<std::mutex> guard(g_native_handle_mutex);
 +        g_native_handle_cache[native_device] = resolved;
-+    }
+     }
+-    return -1;
 +    return resolved;
  }
  
  void aimdo_xpu_record_native_allocation(size_t size) {
-@@ -1659,6 +1739,17 @@ AIMDO_XPU_EXPORT bool xpu_set_queues(
+@@ -1769,6 +1849,17 @@ AIMDO_XPU_EXPORT bool xpu_set_queues(
              g_devices.push_back(
                  XpuDeviceState{device_ids[i], std::make_shared<sycl::queue>(*queue),
                                 reinterpret_cast<uintptr_t>(queue), context, device});
@@ -134,18 +127,3 @@ index 0015974..45cc56b 100644
          }
          g_retire_accepting.store(true, std::memory_order_release);
          // Keep every initial queue in the owned registry before any worker
-@@ -1860,6 +1951,14 @@ AIMDO_XPU_EXPORT bool xpu_get_vmm_stats(
-     return true;
- }
- 
-+AIMDO_XPU_EXPORT void *xpu_get_registered_native_device(size_t index) {
-+    std::lock_guard<std::mutex> guard(g_devices_mutex);
-+    if (index >= g_devices.size()) {
-+        return nullptr;
-+    }
-+    return reinterpret_cast<void *>(g_devices[index].device);
-+}
-+
- bool aimdo_cuda_runtime_init(void) {
-     std::lock_guard<std::mutex> guard(g_devices_mutex);
-     if (g_devices.empty() || zeInit(0) != ZE_RESULT_SUCCESS) {
