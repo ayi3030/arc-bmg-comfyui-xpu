@@ -86,6 +86,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'clone level-zero failed' }
           }
           Write-Host "level-zero include: $(Test-Path "$b\level-zero-src\include\ze_api.h")"
+          git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\h2d-stall-measure.patch"
+          if ($LASTEXITCODE -ne 0) { throw 'apply h2d-stall-measure.patch failed' }
+          Write-Host "applied h2d-stall-measure.patch"
 
       - name: apply aimdo version lock (1 place)
         shell: pwsh

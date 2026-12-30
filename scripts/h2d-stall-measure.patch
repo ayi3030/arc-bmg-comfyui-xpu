@@ -1,0 +1,56 @@
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -92,6 +92,11 @@
+     }
+ 
+     while (size) {
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        ssize_t meas_fit = 0;
++        ssize_t meas_post = 0;
++        uint64_t meas_t0 = 0;
++#endif
+         HostbufFileReaderSlot *slot = g_devctx->_hostbuf_file_reader_active < 0 ? NULL :
+             &g_devctx->_hostbuf_file_reader_slots[g_devctx->_hostbuf_file_reader_active];
+ 
+@@ -143,6 +148,8 @@
+                     vbars_request_reclaim(post_reclaim_deficit);
+                 }
+             }
++            meas_fit = fit_deficit;
++            meas_post = post_reclaim_deficit;
+             if (aimdo_stream_reclaim_trace_enabled()) {
+                 fprintf(stderr,
+                         "[AIMDO XPU RECLAIM] op=pre_h2d destination=%p "
+@@ -156,6 +163,12 @@
+         }
+ #endif
+ 
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        if (!write) {
++            meas_t0 = GetTickCount64();
++        }
++#endif
++
+         CUresult copy_result = write ? cuMemcpyDtoHAsync(buffer, (CUdeviceptr)device_ptr, chunk, (CUstream)stream) :
+                                       cuMemcpyHtoDAsync((CUdeviceptr)device_ptr, buffer, chunk, (CUstream)stream);
+         if (!CHECK_CU(copy_result)) {
+@@ -165,6 +178,19 @@
+             return false;
+         }
+ 
++#if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
++        if (!write) {
++            uint64_t elapsed_ms = GetTickCount64() - meas_t0;
++            fprintf(stderr,
++                    "[AIMDO XPU H2D] destination=%p size=%zu fit=%lld "
++                    "post=%lld elapsed_ms=%llu\n",
++                    (void *)(uintptr_t)device_ptr, chunk,
++                    (long long)meas_fit, (long long)meas_post,
++                    (unsigned long long)elapsed_ms);
++            fflush(stderr);
++        }
++#endif
++
+         if (write) {
+             CUresult sync_result = cuCtxSynchronize();
+             if (!CHECK_CU(sync_result)) {
