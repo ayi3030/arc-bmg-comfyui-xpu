@@ -1,0 +1,170 @@
+diff --git a/src-xpu/ur-usm-detour.c b/src-xpu/ur-usm-detour.c
+index 7ac1b97..28cbb04 100644
+--- a/src-xpu/ur-usm-detour.c
++++ b/src-xpu/ur-usm-detour.c
+@@ -135,6 +135,98 @@ enum TestRequestKind {
+ static volatile LONG g_test_request_kind;
+ #endif
+ 
++/* --- Adapter DDI table probe ----------------------------------------------
++ * SYCL does not call ur_loader's flat USM exports. It asks the loader for the
++ * adapter DDI table and calls the thunks in that table, so Detours on the flat
++ * exports is never reached. This probe rewrites the caller's copy of the table
++ * so the slot order and the call timing can be measured before the arbitration
++ * is moved onto it. */
++typedef ur_result_t(__cdecl *PFN_urGetUSMProcAddrTable)(uint32_t version,
++                                                        void **table);
++typedef ur_result_t(__cdecl *PFN_aimdo_ddi_slot)(void *a, void *b, void *c,
++                                                 void *d, size_t e, void *f);
++
++#define AIMDO_DDI_SLOTS 12
++
++static PFN_urGetUSMProcAddrTable true_urGetUSMProcAddrTable;
++static PFN_aimdo_ddi_slot g_ddi_orig[AIMDO_DDI_SLOTS];
++static volatile LONG64 g_ddi_calls[AIMDO_DDI_SLOTS];
++static volatile LONG64 g_ddi_bytes[AIMDO_DDI_SLOTS];
++static volatile LONG64 g_ddi_first_arg[AIMDO_DDI_SLOTS];
++static volatile LONG g_ddi_logged[AIMDO_DDI_SLOTS];
++static volatile LONG64 g_ddi_tables;
++
++static ur_result_t __cdecl aimdo_ddi_dispatch(int slot, void *a, void *b,
++                                              void *c, void *d, size_t e,
++                                              void *f) {
++    InterlockedIncrement64(&g_ddi_calls[slot]);
++    if (e > 0 && e < ((size_t)1 << 40)) {
++        InterlockedAdd64(&g_ddi_bytes[slot], (LONG64)e);
++    }
++    InterlockedExchange64(&g_ddi_first_arg[slot], (LONG64)(intptr_t)a);
++    if (!InterlockedCompareExchange(&g_ddi_logged[slot], 1, 0)) {
++        aimdo_log(kAimdoUrLogInfo, __FILE__, __LINE__,
++                  "ddi probe slot %d first call: a=%p b=%p c=%p d=%p "
++                  "e=%llu f=%p\n", slot, a, b, c, d,
++                  (unsigned long long)e, f);
++    }
++    if (!g_ddi_orig[slot]) {
++        return UR_RESULT_ERROR_UNINITIALIZED;
++    }
++    return g_ddi_orig[slot](a, b, c, d, e, f);
++}
++
++#define AIMDO_DDI_PROBE_DEF(N)                                                 \
++    static ur_result_t __cdecl ddi_probe_##N(void *a, void *b, void *c,         \
++                                             void *d, size_t e, void *f) {      \
++        return aimdo_ddi_dispatch(N, a, b, c, d, e, f);                         \
++    }
++AIMDO_DDI_PROBE_DEF(0)
++AIMDO_DDI_PROBE_DEF(1)
++AIMDO_DDI_PROBE_DEF(2)
++AIMDO_DDI_PROBE_DEF(3)
++AIMDO_DDI_PROBE_DEF(4)
++AIMDO_DDI_PROBE_DEF(5)
++AIMDO_DDI_PROBE_DEF(6)
++AIMDO_DDI_PROBE_DEF(7)
++AIMDO_DDI_PROBE_DEF(8)
++AIMDO_DDI_PROBE_DEF(9)
++AIMDO_DDI_PROBE_DEF(10)
++AIMDO_DDI_PROBE_DEF(11)
++
++static PFN_aimdo_ddi_slot g_ddi_probe[AIMDO_DDI_SLOTS] = {
++    ddi_probe_0,  ddi_probe_1,  ddi_probe_2,  ddi_probe_3,
++    ddi_probe_4,  ddi_probe_5,  ddi_probe_6,  ddi_probe_7,
++    ddi_probe_8,  ddi_probe_9,  ddi_probe_10, ddi_probe_11};
++
++static ur_result_t __cdecl aimdo_urGetUSMProcAddrTable(uint32_t version,
++                                                       void **table) {
++    ur_result_t result;
++    int slot;
++
++    if (!true_urGetUSMProcAddrTable) {
++        return UR_RESULT_ERROR_UNINITIALIZED;
++    }
++    result = true_urGetUSMProcAddrTable(version, table);
++    if (result != UR_RESULT_SUCCESS || !table) {
++        return result;
++    }
++    InterlockedIncrement64(&g_ddi_tables);
++    for (slot = 0; slot < AIMDO_DDI_SLOTS; ++slot) {
++        void *entry = table[slot];
++        if (!entry || entry == (void *)g_ddi_probe[slot]) {
++            continue;
++        }
++        if (!g_ddi_orig[slot]) {
++            g_ddi_orig[slot] = (PFN_aimdo_ddi_slot)entry;
++            aimdo_log(kAimdoUrLogInfo, __FILE__, __LINE__,
++                      "ddi table slot %d -> %p\n", slot, entry);
++        }
++        table[slot] = (void *)g_ddi_probe[slot];
++    }
++    return result;
++}
++
+ static PFN_urUSMDeviceAlloc true_urUSMDeviceAlloc;
+ static PFN_urUSMFree true_urUSMFree;
+ static PFN_urPhysicalMemCreate true_urPhysicalMemCreate;
+@@ -827,6 +919,8 @@ bool aimdo_xpu_ur_hook_install(void) {
+     real_urDeviceGetNativeHandle =
+         (PFN_urDeviceGetNativeHandle)(void *)GetProcAddress(
+             loader, "urDeviceGetNativeHandle");
++    true_urGetUSMProcAddrTable = (PFN_urGetUSMProcAddrTable)(void *)
++        GetProcAddress(loader, "urGetUSMProcAddrTable");
+     if (!true_urUSMDeviceAlloc || !true_urUSMFree ||
+         !real_urDeviceGetNativeHandle) {
+         aimdo_log(kAimdoUrLogError, __FILE__, __LINE__,
+@@ -845,6 +939,10 @@ bool aimdo_xpu_ur_hook_install(void) {
+         status = DetourAttach((void **)&true_urPhysicalMemCreate,
+                               aimdo_urPhysicalMemCreate);
+     }
++    if (status == NO_ERROR && true_urGetUSMProcAddrTable) {
++        status = DetourAttach((void **)&true_urGetUSMProcAddrTable,
++                              aimdo_urGetUSMProcAddrTable);
++    }
+     if (status != NO_ERROR) {
+         DetourTransactionAbort();
+         aimdo_log(kAimdoUrLogError, __FILE__, __LINE__,
+@@ -884,6 +982,10 @@ void aimdo_xpu_ur_hook_remove(void) {
+         DetourDetach((void **)&true_urPhysicalMemCreate,
+                      aimdo_urPhysicalMemCreate);
+     }
++    if (true_urGetUSMProcAddrTable) {
++        DetourDetach((void **)&true_urGetUSMProcAddrTable,
++                     aimdo_urGetUSMProcAddrTable);
++    }
+     status = DetourTransactionCommit();
+     if (status != NO_ERROR) {
+         /* The hooks are still live; keeping the trampolines is the only way
+@@ -896,6 +998,7 @@ void aimdo_xpu_ur_hook_remove(void) {
+     true_urUSMDeviceAlloc = NULL;
+     true_urUSMFree = NULL;
+     true_urPhysicalMemCreate = NULL;
++    true_urGetUSMProcAddrTable = NULL;
+     InterlockedExchange(&g_attached, 0);
+ }
+ 
+@@ -1031,6 +1134,27 @@ __declspec(dllexport) bool xpu_ur_hook_get_hook_timing(uint64_t *calls,
+     return true;
+ }
+ 
++__declspec(dllexport) bool xpu_ur_hook_get_ddi_probe(
++    uint64_t *calls, uint64_t *bytes, uint64_t *first_arg, uint64_t *tables,
++    size_t count) {
++    size_t index;
++
++    if (!calls || !bytes || !first_arg || !tables ||
++        count < (size_t)AIMDO_DDI_SLOTS) {
++        return false;
++    }
++    for (index = 0; index < (size_t)AIMDO_DDI_SLOTS; ++index) {
++        calls[index] =
++            (uint64_t)InterlockedCompareExchange64(&g_ddi_calls[index], 0, 0);
++        bytes[index] =
++            (uint64_t)InterlockedCompareExchange64(&g_ddi_bytes[index], 0, 0);
++        first_arg[index] = (uint64_t)InterlockedCompareExchange64(
++            &g_ddi_first_arg[index], 0, 0);
++    }
++    *tables = (uint64_t)InterlockedCompareExchange64(&g_ddi_tables, 0, 0);
++    return true;
++}
++
+ #if defined(__cplusplus)
+ }
+ #endif

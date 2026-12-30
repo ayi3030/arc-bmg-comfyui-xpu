@@ -15,6 +15,7 @@ on:
     paths:
       - 'scripts/build-aimdo.cmd'
       - 'scripts/apply-aimdo-locks.ps1'
+      - 'scripts/ur-ddi-probe.patch'
       - 'versions.yaml'
       - '.github/workflows/aimdo.yml'
 
@@ -92,6 +93,9 @@ jobs:
           git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\retire-fence-status.patch"
           if ($LASTEXITCODE -ne 0) { throw 'apply retire-fence-status.patch failed' }
           Write-Host "applied retire-fence-status.patch"
+          git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\ur-ddi-probe.patch"
+          if ($LASTEXITCODE -ne 0) { throw 'apply ur-ddi-probe.patch failed' }
+          Write-Host "applied ur-ddi-probe.patch"
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
       - name: apply aimdo version lock (1 place)
