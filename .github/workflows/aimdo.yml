@@ -97,18 +97,9 @@ jobs:
           if ("${{ inputs.patch_set }}" -eq 'none') {
             Write-Host 'patch set: none, building the pristine upstream pin'
           } else {
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\post-h2d-reclaim.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply post-h2d-reclaim.patch failed' }
-            Write-Host "applied post-h2d-reclaim.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\retire-fence-status.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply retire-fence-status.patch failed' }
-            Write-Host "applied retire-fence-status.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\ur-ddi-probe.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply ur-ddi-probe.patch failed' }
-            Write-Host "applied ur-ddi-probe.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\scripts\native-handle-match.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply native-handle-match.patch failed' }
-            Write-Host "applied native-handle-match.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\evict-targeted.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply evict-targeted.patch failed' }
+            Write-Host "applied evict-targeted.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
