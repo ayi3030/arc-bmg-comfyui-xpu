@@ -97,9 +97,9 @@ jobs:
           if ("${{ inputs.patch_set }}" -eq 'none') {
             Write-Host 'patch set: none, building the pristine upstream pin'
           } else {
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\evict-targeted.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply evict-targeted.patch failed' }
-            Write-Host "applied evict-targeted.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-poll-after-submit.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply retire-poll-after-submit.patch failed' }
+            Write-Host "applied retire-poll-after-submit.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 

@@ -1,0 +1,37 @@
+diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
+index 0015974..4153790 100644
+--- a/src-xpu/dispatch.cpp
++++ b/src-xpu/dispatch.cpp
+@@ -19,12 +19,14 @@ extern "C" {
+ #include <cstdio>
+ #include <cstdint>
+ #include <cstdlib>
++#include <chrono>
+ #include <cstring>
+ #include <exception>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+ #include <string>
++#include <thread>
+ #include <unordered_map>
+ #include <utility>
+ #include <vector>
+@@ -1485,7 +1487,16 @@ size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
+         RetireQueue &retire_queue = g_retire_queues[index];
+         poll_retire_queue_locked(retire_queue);
+         if (force_submit && retire_queue.pending_uses) {
+-            (void)submit_retire_fence_locked(retire_queue);
++            if (submit_retire_fence_locked(retire_queue)) {
++                const uint64_t target = retire_queue.open_generation - 1;
++                for (int spin = 0; spin < 50; ++spin) {
++                    poll_retire_queue_locked(retire_queue);
++                    if (retire_queue.retired_generation >= target) {
++                        break;
++                    }
++                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
++                }
++            }
+         }
+         if (index < copied) {
+             completed[index] =
