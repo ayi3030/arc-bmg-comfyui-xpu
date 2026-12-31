@@ -1,5 +1,5 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..21f80b0 100644
+index 0015974..22da709 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
 @@ -784,6 +784,34 @@ CUresult xpu_physical_release(CUmemGenericAllocationHandle handle) {
@@ -37,7 +37,7 @@ index 0015974..21f80b0 100644
  CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
                                     size_t size, CUstream stream) {
      using aimdo_xpu::log_h2d_exception;
-@@ -801,8 +829,45 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+@@ -801,8 +829,55 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
          // pinned host allocations. Keep their lifetime unambiguous across
          // ComfyUI workflow boundaries: complete the copy before the common
          // file-reader ring can retire or reuse its slot.
@@ -67,12 +67,22 @@ index 0015974..21f80b0 100644
 +                        probe_event->get_info<
 +                            sycl::info::event::command_execution_status>());
 +                }
++                int native_status = -1;
++                try {
++                    ze_event_handle_t native_event = sycl::get_native<
++                        sycl::backend::ext_oneapi_level_zero>(watch_event);
++                    native_status = static_cast<int>(
++                        zeEventQueryStatus(native_event));
++                } catch (const sycl::exception &) {
++                    native_status = -2;
++                }
 +                const double elapsed = std::chrono::duration<double>(
 +                    std::chrono::steady_clock::now() - watch_start).count();
 +                std::fprintf(stderr,
-+                             "[AIMDO XPU H2D WATCH] call=%llu t=%.2fs size=%zu status=%d probe=%d\n",
++                             "[AIMDO XPU H2D WATCH] call=%llu t=%.2fs size=%zu status=%d probe=%d ze=%d\n",
 +                             static_cast<unsigned long long>(call), elapsed, size,
-+                             static_cast<int>(status), probe_status);
++                             static_cast<int>(status), probe_status,
++                             native_status);
 +                std::fflush(stderr);
 +                if (status == sycl::info::event_command_status::complete) break;
 +                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
