@@ -109,6 +109,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply native-trim-on-h2d.patch failed' }
             Write-Host "applied native-trim-on-h2d.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\pageout-on-pressure.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply pageout-on-pressure.patch failed' }
+            Write-Host "applied pageout-on-pressure.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
