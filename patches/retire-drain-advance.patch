@@ -1,0 +1,50 @@
+diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
+index 4153790..0f06b18 100644
+--- a/src-xpu/dispatch.cpp
++++ b/src-xpu/dispatch.cpp
+@@ -236,6 +236,8 @@ std::atomic<bool> g_retire_tracking_overflow{false};
+ std::atomic<bool> g_retire_accepting{false};
+ uint64_t g_retire_incarnation_counter = 0;
+ 
++void note_queue_drained(const std::shared_ptr<sycl::queue> &queue);
++
+ void increase_torch_bytes(std::unordered_map<int, uint64_t> &current,
+                           std::unordered_map<int, uint64_t> &peak,
+                           int device, uint64_t size) {
+@@ -805,6 +807,7 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+         // file-reader ring can retire or reuse its slot.
+         queue->memcpy(reinterpret_cast<void *>(destination), source, size)
+             .wait_and_throw();
++        note_queue_drained(queue);
+         g_stats[kHostToDeviceBytes].fetch_add(size, std::memory_order_relaxed);
+         g_stats[kSynchronousHostToDeviceCompletions].fetch_add(
+             1, std::memory_order_relaxed);
+@@ -1390,6 +1393,28 @@ bool submit_retire_fence_locked(RetireQueue &retire_queue) {
+     }
+ }
+ 
++
++/* A synchronous copy returning is proof that every command previously
++ * submitted on that queue has completed, which is exactly what a retire fence
++ * observes.  Close the open generation here so retirement does not depend on
++ * a barrier that is itself queued behind the copy that is waiting. */
++void note_queue_drained(const std::shared_ptr<sycl::queue> &queue) {
++    if (!queue) {
++        return;
++    }
++    std::lock_guard<std::mutex> guard(g_retire_mutex);
++    for (size_t index = 0; index < g_retire_queue_count; ++index) {
++        RetireQueue &retire_queue = g_retire_queues[index];
++        if (retire_queue.queue.get() != queue.get()) {
++            continue;
++        }
++        retire_queue.retired_generation = retire_queue.open_generation;
++        retire_queue.open_generation++;
++        retire_queue.pending_uses = 0;
++        return;
++    }
++}
++
+ }  // namespace
+ 
+ extern "C" {

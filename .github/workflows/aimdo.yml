@@ -100,6 +100,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-poll-after-submit.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply retire-poll-after-submit.patch failed' }
             Write-Host "applied retire-poll-after-submit.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-drain-advance.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply retire-drain-advance.patch failed' }
+            Write-Host "applied retire-drain-advance.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
