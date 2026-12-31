@@ -103,6 +103,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-drain-advance.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply retire-drain-advance.patch failed' }
             Write-Host "applied retire-drain-advance.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\reclaim-targeted.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply reclaim-targeted.patch failed' }
+            Write-Host "applied reclaim-targeted.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
