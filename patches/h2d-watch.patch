@@ -1,16 +1,8 @@
 diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
-index 0015974..548324e 100644
+index 0015974..f639034 100644
 --- a/src-xpu/dispatch.cpp
 +++ b/src-xpu/dispatch.cpp
-@@ -1,3 +1,7 @@
-+#if defined(_WIN32) || defined(_WIN64)
-+#include <windows.h>
-+#endif
-+
- extern "C" {
- #include "gpu_dispatch.h"
- }
-@@ -784,6 +788,48 @@ CUresult xpu_physical_release(CUmemGenericAllocationHandle handle) {
+@@ -784,6 +784,53 @@ CUresult xpu_physical_release(CUmemGenericAllocationHandle handle) {
      return from_ze(result);
  }
  
@@ -25,11 +17,16 @@ index 0015974..548324e 100644
 +}
 +
 +#if defined(_WIN32) || defined(_WIN64)
++extern "C" __declspec(dllimport) void *__stdcall GetModuleHandleA(
++    const char *name);
++extern "C" __declspec(dllimport) void *__stdcall GetProcAddress(
++    void *module, const char *name);
++
 +typedef ze_result_t (*aimdo_ze_event_query_status_t)(ze_event_handle_t);
 +
 +aimdo_ze_event_query_status_t h2d_watch_event_query() {
 +    static aimdo_ze_event_query_status_t resolved = [] {
-+        HMODULE loader = GetModuleHandleA("ze_loader.dll");
++        void *loader = GetModuleHandleA("ze_loader.dll");
 +        if (!loader) return static_cast<aimdo_ze_event_query_status_t>(nullptr);
 +        return reinterpret_cast<aimdo_ze_event_query_status_t>(
 +            GetProcAddress(loader, "zeEventQueryStatus"));
@@ -59,7 +56,7 @@ index 0015974..548324e 100644
  CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
                                     size_t size, CUstream stream) {
      using aimdo_xpu::log_h2d_exception;
-@@ -801,8 +847,58 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+@@ -801,8 +848,58 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
          // pinned host allocations. Keep their lifetime unambiguous across
          // ComfyUI workflow boundaries: complete the copy before the common
          // file-reader ring can retire or reuse its slot.
