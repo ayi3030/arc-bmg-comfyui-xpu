@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       patch_set:
-        description: 'current = 本地补丁全打；none = 纯净上游 pin'
+        description: 'current = 本地补丁全打；none = 纯净上游 pin；watch = 只打 H2D 观测补丁'
         type: choice
-        options: [current, none]
+        options: [current, none, watch]
         default: current
   push:
     paths:
@@ -96,6 +96,11 @@ jobs:
           Write-Host "level-zero include: $(Test-Path "$b\level-zero-src\include\ze_api.h")"
           if ("${{ inputs.patch_set }}" -eq 'none') {
             Write-Host 'patch set: none, building the pristine upstream pin'
+          } elseif ("${{ inputs.patch_set }}" -eq 'watch') {
+            Write-Host 'patch set: watch, h2d copy watch instrumentation only'
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\h2d-watch.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply h2d-watch.patch failed' }
+            Write-Host 'applied h2d-watch.patch'
           } else {
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-poll-after-submit.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply retire-poll-after-submit.patch failed' }

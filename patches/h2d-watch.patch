@@ -1,0 +1,54 @@
+diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
+index 0015974..b1625f3 100644
+--- a/src-xpu/dispatch.cpp
++++ b/src-xpu/dispatch.cpp
+@@ -784,6 +784,18 @@ CUresult xpu_physical_release(CUmemGenericAllocationHandle handle) {
+     return from_ze(result);
+ }
+ 
++namespace {
++
++bool h2d_watch_enabled() {
++    static const bool enabled = [] {
++        const char *value = std::getenv("AIMDO_XPU_H2D_WATCH");
++        return value && std::strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
++}  // namespace
++
+ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+                                    size_t size, CUstream stream) {
+     using aimdo_xpu::log_h2d_exception;
+@@ -801,8 +813,28 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+         // pinned host allocations. Keep their lifetime unambiguous across
+         // ComfyUI workflow boundaries: complete the copy before the common
+         // file-reader ring can retire or reuse its slot.
+-        queue->memcpy(reinterpret_cast<void *>(destination), source, size)
+-            .wait_and_throw();
++        if (h2d_watch_enabled() && size >= (16ULL << 20)) {
++            auto watch_event = queue->memcpy(
++                reinterpret_cast<void *>(destination), source, size);
++            const auto watch_start = std::chrono::steady_clock::now();
++            for (;;) {
++                const auto status = watch_event
++                    .get_info<sycl::info::event::command_execution_status>();
++                const double elapsed = std::chrono::duration<double>(
++                    std::chrono::steady_clock::now() - watch_start).count();
++                std::fprintf(stderr,
++                             "[AIMDO XPU H2D WATCH] call=%llu t=%.2fs size=%zu status=%d\n",
++                             static_cast<unsigned long long>(call), elapsed, size,
++                             static_cast<int>(status));
++                std::fflush(stderr);
++                if (status == sycl::info::event_command_status::complete) break;
++                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
++            }
++            watch_event.wait_and_throw();
++        } else {
++            queue->memcpy(reinterpret_cast<void *>(destination), source, size)
++                .wait_and_throw();
++        }
+         g_stats[kHostToDeviceBytes].fetch_add(size, std::memory_order_relaxed);
+         g_stats[kSynchronousHostToDeviceCompletions].fetch_add(
+             1, std::memory_order_relaxed);
