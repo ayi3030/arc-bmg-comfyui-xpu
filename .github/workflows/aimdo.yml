@@ -111,6 +111,8 @@ jobs:
             Write-Host "applied native-trim-on-h2d.patch"
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\pageout-retired-on-shortfall.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply pageout-retired-on-shortfall.patch failed' }
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\freeze-diag.patch"
+            if ($LASTEXITCODE -ne 0) { throw 'apply freeze-diag.patch failed' }
             Write-Host "applied pageout-on-pressure.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
