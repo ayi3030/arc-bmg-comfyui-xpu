@@ -1,0 +1,133 @@
+diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
+index 321c18e..83733ea 100644
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -133,11 +133,19 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+          * remaining deficit for the next model-owner boundary. */
+         if (!write && !aimdo_stream_reclaim_disabled()) {
+             ssize_t fit_deficit = budget_deficit(chunk);
++            ssize_t shortfall = (ssize_t)(total_vram_usage + chunk) +
++                (ssize_t)get_simple_vram_headroom() - (ssize_t)vram_capacity;
+             ssize_t post_reclaim_deficit = fit_deficit;
+             size_t reclaimed_pages = 0;
++            size_t shortfall_left = 0;
+ 
+             if (fit_deficit > 0) {
+                 reclaimed_pages = vbars_free_retired(fit_deficit);
++            }
++            if (shortfall > 0) {
++                shortfall_left = vbars_free_retired_pageout(shortfall);
++            }
++            if (fit_deficit > 0 || shortfall > 0) {
+                 post_reclaim_deficit = budget_deficit(chunk);
+                 if (post_reclaim_deficit > 0) {
+                     vbars_request_reclaim(post_reclaim_deficit);
+@@ -146,10 +154,12 @@ static bool hostbuf_file_transfer(int device, uint64_t file_handle, uint64_t fil
+             if (aimdo_stream_reclaim_trace_enabled()) {
+                 fprintf(stderr,
+                         "[AIMDO XPU RECLAIM] op=pre_h2d destination=%p "
+-                        "size=%zu fit_deficit=%lld still_required=%zu "
++                        "size=%zu fit_deficit=%lld shortfall=%lld "
++                        "reclaimed_pages=%zu pageout_short_left=%zu "
+                         "post_reclaim_deficit=%lld\n",
+                         (void *)(uintptr_t)device_ptr, chunk,
+-                        (long long)fit_deficit, reclaimed_pages,
++                        (long long)fit_deficit, (long long)shortfall,
++                        reclaimed_pages, shortfall_left,
+                         (long long)post_reclaim_deficit);
+                 fflush(stderr);
+             }
+diff --git a/src/model-vbar.c b/src/model-vbar.c
+index 05e781c..091bd57 100644
+--- a/src/model-vbar.c
++++ b/src/model-vbar.c
+@@ -757,7 +757,7 @@ static size_t vbar_commit_candidates(VbarEvictionCandidate *candidates,
+ 
+ static size_t vbar_freeze_retired_candidates(
+     size_t pages_needed, const uint64_t *completed, size_t completed_count,
+-    ModelVBAR *preserved, VbarEvictionCandidate *candidates,
++    ModelVBAR *preserved, bool allow_pageout, VbarEvictionCandidate *candidates,
+     size_t capacity) {
+     size_t count = 0;
+ 
+@@ -772,7 +772,7 @@ static size_t vbar_freeze_retired_candidates(
+         size_t floor;
+         size_t page_nr;
+ 
+-        if (mv == preserved || mv->pageout_callback) {
++        if (mv == preserved || (!allow_pageout && mv->pageout_callback)) {
+             continue;
+         }
+         floor = mv->watermark < mv->watermark_limit
+@@ -980,8 +980,8 @@ static size_t vbars_free_retired_except(ssize_t size,
+     while (pages_needed) {
+         VbarEvictionCandidate candidates[VBAR_EVICTION_BATCH_PAGES];
+         size_t count = vbar_freeze_retired_candidates(
+-            pages_needed, completed, completed_count, preserved, candidates,
+-            VBAR_EVICTION_BATCH_PAGES);
++            pages_needed, completed, completed_count, preserved, false,
++            candidates, VBAR_EVICTION_BATCH_PAGES);
+         size_t freed;
+ 
+         if (!count) {
+@@ -1067,7 +1067,7 @@ size_t vbars_free_all_retired(void) {
+     for (;;) {
+         VbarEvictionCandidate candidates[VBAR_EVICTION_BATCH_PAGES];
+         size_t count = vbar_freeze_retired_candidates(
+-            VBAR_EVICTION_BATCH_PAGES, completed, completed_count, NULL,
++            VBAR_EVICTION_BATCH_PAGES, completed, completed_count, NULL, false,
+             candidates, VBAR_EVICTION_BATCH_PAGES);
+         size_t freed;
+ 
+@@ -1082,6 +1082,39 @@ size_t vbars_free_all_retired(void) {
+     }
+     return freed_total;
+ }
++
++size_t vbars_free_retired_pageout(ssize_t size) {
++    size_t pages_needed;
++    uint64_t completed[AIMDO_XPU_RETIRE_MAX_QUEUES] = {0};
++    size_t completed_count;
++
++    if (size <= 0) {
++        return 0;
++    }
++    pages_needed = VBAR_GET_PAGE_NR_UP((size_t)size);
++    if (!vbar_async_reclaim_enabled()) {
++        return pages_needed;
++    }
++    completed_count = aimdo_xpu_retire_snapshot(
++        completed, AIMDO_XPU_RETIRE_MAX_QUEUES, true);
++    while (pages_needed) {
++        VbarEvictionCandidate candidates[VBAR_EVICTION_BATCH_PAGES];
++        size_t count = vbar_freeze_retired_candidates(
++            pages_needed, completed, completed_count, NULL, true, candidates,
++            VBAR_EVICTION_BATCH_PAGES);
++        size_t freed;
++
++        if (!count) {
++            break;
++        }
++        freed = vbar_commit_candidates(candidates, count);
++        if (!freed) {
++            break;
++        }
++        pages_needed -= freed;
++    }
++    return pages_needed;
++}
+ #endif
+ 
+ static inline size_t move_cursor_to_absent(ModelVBAR *mv, size_t cursor) {
+diff --git a/src/plat.h b/src/plat.h
+index 419cd06..ed6b6cd 100644
+--- a/src/plat.h
++++ b/src/plat.h
+@@ -315,6 +315,7 @@ size_t aimdo_xpu_retire_snapshot(uint64_t *completed, size_t count,
+ /* model_vbar.c */
+ size_t vbars_free_retired(ssize_t size);
+ size_t vbars_free_all_retired(void);
++size_t vbars_free_retired_pageout(ssize_t size);
+ void vbars_request_reclaim(ssize_t size);
+ void vbars_request_pressure_recheck(ssize_t size);
+ SHARED_EXPORT
