@@ -1,0 +1,69 @@
+diff --git a/src-win/shmem-detect.c b/src-win/shmem-detect.c
+index 9e93f1e..c09c238 100644
+--- a/src-win/shmem-detect.c
++++ b/src-win/shmem-detect.c
+@@ -281,6 +281,30 @@ static bool sample_budget_deficit(uint64_t recorded_usage, ssize_t reserve,
+         }
+     }
+ 
++#if defined(AIMDO_XPU)
++    /* DXCore's own NonLocal probe succeeds on this adapter, which leaves the
++     * DXGI path below skipped entirely. Read the complete per-process usage
++     * here as well so the number reported below can be cross-checked against
++     * the one the sampling function saw. */
++    if (g_wddm_adapter) {
++        DXGI_QUERY_VIDEO_MEMORY_INFO local_usage_info;
++        if (SUCCEEDED(g_wddm_adapter->lpVtbl->QueryVideoMemoryInfo(
++                g_wddm_adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
++                &local_usage_info))) {
++            if (wddm_trace_enabled()) {
++                log(INFO,
++                    "AIMDO XPU WDDM usage compare usage_before=%zu dxgi_local_usage=%zu dxgi_local_budget=%zu recorded=%zu\n",
++                    (size_t)(effective_usage / M),
++                    (size_t)(local_usage_info.CurrentUsage / M),
++                    (size_t)(local_usage_info.Budget / M),
++                    (size_t)(recorded_usage / M));
++            }
++            if (local_usage_info.CurrentUsage > effective_usage) {
++                effective_usage = local_usage_info.CurrentUsage;
++            }
++        }
++    }
++#endif
+     bool need_dxgi = !budget_queried;
+ #if defined(AIMDO_XPU)
+     need_dxgi = need_dxgi || !nonlocal_queried;
+@@ -396,6 +420,8 @@ static ssize_t wddm_live_deficit_once(bool force, const char **method,
+     uint64_t generation = 0;
+     uint64_t recorded_usage;
+     ssize_t uncertain_deficit = 0;
++    ssize_t instant_deficit = 0;
++    bool instant_valid = false;
+     const char *uncertain_method = NULL;
+     const char *status = "cached";
+     bool reliable = false;
+@@ -422,6 +448,8 @@ static ssize_t wddm_live_deficit_once(bool force, const char **method,
+         bool sample_reliable = sample_budget_deficit(
+             sampled_usage, reserve, &nonlocal_baseline, &nonlocal_baseline_valid,
+             &sampled_deficit, &sampled_method);
++        instant_deficit = sampled_deficit;
++        instant_valid = true;
+         AcquireSRWLockExclusive(&wddm_budget_lock);
+         recorded_usage = total_vram_usage;
+         const LONG64 started_after = InterlockedCompareExchange64(
+@@ -478,6 +506,15 @@ static ssize_t wddm_live_deficit_once(bool force, const char **method,
+         source = uncertain_method;
+         sampled = uncertain_deficit;
+     }
++    /* The extrapolation above is anchored to the last sample whose ledger
++     * baseline matched. On this workload the ledger moves across nearly every
++     * sample, so that anchor stays at the startup one and the projection keeps
++     * reporting GB of headroom while the device is full - which is why
++     * reclamation never runs on the 0.7 MP path. Never report a smaller
++     * deficit than the sample just taken. */
++    if (instant_valid && instant_deficit > sampled) {
++        sampled = instant_deficit;
++    }
+     ssize_t simple = (ssize_t)recorded_usage + reserve - (ssize_t)vram_capacity;
+     if (method) {
+         *method = simple > sampled ? "simple" : source;
