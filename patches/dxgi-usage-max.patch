@@ -1,0 +1,37 @@
+diff --git a/src-win/shmem-detect.c b/src-win/shmem-detect.c
+index 9e93f1e..8613e6a 100644
+--- a/src-win/shmem-detect.c
++++ b/src-win/shmem-detect.c
+@@ -281,6 +281,32 @@ static bool sample_budget_deficit(uint64_t recorded_usage, ssize_t reserve,
+         }
+     }
+ 
++#if defined(AIMDO_XPU)
++    /* DXCore's currentUsage omits whatever is allocated outside AIMDO's
++     * ledger - SYCL, oneDNN, PyTorch's caching allocator - so the deficit can
++     * stay negative for GB while the device is full, and reclamation never
++     * runs. DXCore's own NonLocal probe succeeds on this adapter, which leaves
++     * the DXGI path below skipped entirely, so the one complete per-process
++     * figure is never read. Take it here and keep the budget we already have. */
++    if (g_wddm_adapter) {
++        DXGI_QUERY_VIDEO_MEMORY_INFO local_usage_info;
++        if (SUCCEEDED(g_wddm_adapter->lpVtbl->QueryVideoMemoryInfo(
++                g_wddm_adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
++                &local_usage_info))) {
++            if (wddm_trace_enabled()) {
++                log(INFO,
++                    "AIMDO XPU WDDM usage compare usage_before=%zu dxgi_local_usage=%zu dxgi_local_budget=%zu recorded=%zu\n",
++                    (size_t)(effective_usage / M),
++                    (size_t)(local_usage_info.CurrentUsage / M),
++                    (size_t)(local_usage_info.Budget / M),
++                    (size_t)(recorded_usage / M));
++            }
++            if (local_usage_info.CurrentUsage > effective_usage) {
++                effective_usage = local_usage_info.CurrentUsage;
++            }
++        }
++    }
++#endif
+     bool need_dxgi = !budget_queried;
+ #if defined(AIMDO_XPU)
+     need_dxgi = need_dxgi || !nonlocal_queried;

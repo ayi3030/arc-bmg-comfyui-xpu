@@ -109,9 +109,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
             if ($LASTEXITCODE -ne 0) { throw "apply native-trim-on-h2d.patch failed" }
             Write-Host "applied native-trim-on-h2d.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\dxgi-full-usage.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply dxgi-full-usage.patch failed" }
-            Write-Host "applied dxgi-full-usage.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\dxgi-usage-max.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply dxgi-usage-max.patch failed" }
+            Write-Host "applied dxgi-usage-max.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
