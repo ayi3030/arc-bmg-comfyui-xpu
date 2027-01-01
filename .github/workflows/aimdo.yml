@@ -109,6 +109,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
             if ($LASTEXITCODE -ne 0) { throw "apply native-trim-on-h2d.patch failed" }
             Write-Host "applied native-trim-on-h2d.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\force-fresh-deficit.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply force-fresh-deficit.patch failed" }
+            Write-Host "applied force-fresh-deficit.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
