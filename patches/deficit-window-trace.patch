@@ -1,0 +1,21 @@
+diff --git a/src/plat.h b/src/plat.h
+index 419cd06..11b9b82 100644
+--- a/src/plat.h
++++ b/src/plat.h
+@@ -205,8 +205,14 @@ extern int64_t simple_vram_headroom;
+ static inline ssize_t budget_deficit(size_t size) {
+ #if defined(AIMDO_XPU) && (defined(_WIN32) || defined(_WIN64))
+     const char *method;
+-    ssize_t deficit = (ssize_t)budget_with_growth(
+-        aimdo_xpu_wddm_live_deficit(false, &method, NULL, NULL), size);
++    ssize_t live = aimdo_xpu_wddm_live_deficit(false, &method, NULL, NULL);
++    ssize_t deficit = (ssize_t)budget_with_growth(live, size);
++    if (getenv("AIMDO_XPU_DEFICIT_TRACE")) {
++        log(INFO,
++            "AIMDO XPU DEFICIT live=%zd extra=%zd simple_headroom=%zd size=%zu method=%s\n",
++            (ssize_t)live, (ssize_t)extra_vram_headroom,
++            (ssize_t)simple_vram_headroom, size, method);
++    }
+     if (deficit > 0) {
+         log(DEBUG, "%s: Prevailing Method: %s Deficit: %zu Extra Headroom: %zu Alloc Size %zu\n",
+             __func__, method, (size_t)deficit / M, (size_t)extra_vram_headroom / M,
