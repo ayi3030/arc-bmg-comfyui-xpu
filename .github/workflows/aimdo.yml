@@ -102,23 +102,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'apply h2d-watch.patch failed' }
             Write-Host 'applied h2d-watch.patch'
           } else {
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-poll-after-submit.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply retire-poll-after-submit.patch failed' }
-            Write-Host "applied retire-poll-after-submit.patch"
+            Write-Host 'patch set: min -> pristine pin + targeted reclaim, plus the retire drain advance'
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\retire-drain-advance.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply retire-drain-advance.patch failed' }
             Write-Host "applied retire-drain-advance.patch"
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\reclaim-targeted.patch"
             if ($LASTEXITCODE -ne 0) { throw 'apply reclaim-targeted.patch failed' }
             Write-Host "applied reclaim-targeted.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply native-trim-on-h2d.patch failed' }
-            Write-Host "applied native-trim-on-h2d.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\pageout-retired-on-shortfall.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply pageout-retired-on-shortfall.patch failed' }
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\freeze-diag.patch"
-            if ($LASTEXITCODE -ne 0) { throw 'apply freeze-diag.patch failed' }
-            Write-Host "applied pageout-on-pressure.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
