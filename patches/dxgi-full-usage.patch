@@ -1,0 +1,28 @@
+diff --git a/src-win/shmem-detect.c b/src-win/shmem-detect.c
+index 9e93f1e..c1d99cf 100644
+--- a/src-win/shmem-detect.c
++++ b/src-win/shmem-detect.c
+@@ -313,6 +313,23 @@ static bool sample_budget_deficit(uint64_t recorded_usage, ssize_t reserve,
+                 }
+             }
+ #endif
++            /* Intel adapters expose no NonLocal segment, so the probe above
++             * fails and leaves use_dxgi_local false even though the DXGI Local
++             * query did answer: the one usage figure that includes allocations
++             * made outside AIMDO's ledger was then thrown away, and the
++             * deficit kept reporting GB of headroom while the device was full.
++             * Keep DXCore's budget, but never use a smaller usage. */
++            if (wddm_trace_enabled()) {
++                log(INFO,
++                    "AIMDO XPU WDDM usage compare usage_before=%zu dxgi_local_usage=%zu dxgi_local_budget=%zu nonlocal_queried=%d recorded=%zu\n",
++                    (size_t)(effective_usage / M), (size_t)(info.CurrentUsage / M),
++                    (size_t)(info.Budget / M), (int)nonlocal_queried,
++                    (size_t)(recorded_usage / M));
++            }
++            if (!use_dxgi_local && info.CurrentUsage > effective_usage) {
++                effective_usage = info.CurrentUsage;
++                *prevailing_deficit_method = "WDDM usage";
++            }
+             /* Keep a valid DXCore Local sample if DXGI is also incomplete.
+              * DXGI CurrentUsage includes allocations outside AIMDO's ledger. */
+             if (use_dxgi_local) {
