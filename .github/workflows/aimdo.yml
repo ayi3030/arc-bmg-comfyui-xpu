@@ -109,15 +109,12 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
             if ($LASTEXITCODE -ne 0) { throw "apply native-trim-on-h2d.patch failed" }
             Write-Host "applied native-trim-on-h2d.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\deficit-instant-floor.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply deficit-instant-floor.patch failed" }
-            Write-Host "applied deficit-instant-floor.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\h2d-watch.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply h2d-watch.patch failed" }
+            Write-Host "applied h2d-watch.patch"
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\deficit-window-trace.patch"
             if ($LASTEXITCODE -ne 0) { throw "apply deficit-window-trace.patch failed" }
             Write-Host "applied deficit-window-trace.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\budget-over-cumemgetinfo.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply budget-over-cumemgetinfo.patch failed" }
-            Write-Host "applied budget-over-cumemgetinfo.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
