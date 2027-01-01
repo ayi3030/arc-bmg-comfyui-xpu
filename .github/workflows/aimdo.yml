@@ -115,6 +115,9 @@ jobs:
             git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\deficit-window-trace.patch"
             if ($LASTEXITCODE -ne 0) { throw "apply deficit-window-trace.patch failed" }
             Write-Host "applied deficit-window-trace.patch"
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\budget-over-cumemgetinfo.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply budget-over-cumemgetinfo.patch failed" }
+            Write-Host "applied budget-over-cumemgetinfo.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 
