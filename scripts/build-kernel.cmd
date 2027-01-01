@@ -3,10 +3,10 @@ rem ============================================================================
 rem omni_xpu_kernel Windows BMG wheel build
 rem 照抄 upstream omni/omni_xpu_kernel/WHL_BUILD_INSTALL.md 第 6 节
 rem
-rem 与 2.15 历史配方的差异，只有版本相关的几处：
-rem   1) torch 2.15.0+xpu -> 2.16.0+xpu
-rem   2) oneDNN 由 tag v3.13.2 改为官方 build.sh 的 pin（03c022d3 / 2026.0.0）
-rem   3) 版本锁声明由 scripts/apply-locks.ps1 在 build 前落地
+rem 本栈对齐 ComfyUI 0.50.0 便携版原装环境：torch 2.14.1+xpu + oneAPI 2026.1.0。
+rem   1) torch 2.14.1+xpu（官方 XPU 索引；上游 pin 原生支持 2.14）
+rem   2) oneDNN 为官方 build.sh 的 pin（03c022d3 / 2026.0.0）
+rem   3) 唯一编译参数改动由 scripts/apply-locks.ps1 在 build 前落地（CUTE 诊断抑制）
 rem 其余（单 shell、OMNI_XPU_DEVICE=bmg、OMNI_XPU_REQUIRE_CUTE=1、PATH/INCLUDE/LIB
 rem 顺序、conda oneAPI 前缀）与历史跑通配方一字不改。
 rem ============================================================================
@@ -73,7 +73,7 @@ where llvm-foreach
 where sycl-post-link
 where ocloc
 echo === torch ===
-"%PY%" -c "import torch,sys;print('python',sys.executable);print('torch',torch.__version__,torch.version.xpu);assert torch.__version__=='2.16.0+xpu'"
+"%PY%" -c "import torch,sys;print('python',sys.executable);print('torch',torch.__version__,torch.version.xpu);assert torch.__version__=='2.14.1+xpu'"
 if errorlevel 1 exit /b 13
 echo === venv\Library\bin sycl ===
 dir /b "%VENV%\Library\bin\sycl*.dll" 2>nul

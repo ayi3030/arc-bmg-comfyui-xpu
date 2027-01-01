@@ -75,8 +75,8 @@ def main() -> None:
             rt["torch_version"], rt["xpu_targets"], rt["platforms"]
         )
     )
-    if rt["torch_version"] != "2.16.0+xpu":
-        fail(f"torch_version 应为 2.16.0+xpu，实际 {rt['torch_version']}")
+    if rt["torch_version"] != "2.14.1+xpu":
+        fail(f"torch_version 应为 2.14.1+xpu，实际 {rt['torch_version']}")
     if rt["xpu_targets"] != ["bmg"]:
         fail(f"xpu_targets 应为 ['bmg']，实际 {rt['xpu_targets']}")
 

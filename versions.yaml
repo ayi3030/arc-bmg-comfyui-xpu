@@ -1,11 +1,13 @@
 # arc-bmg-comfyui-xpu
-# 全部 pin 来自 intel/llm-scaler 的 omni/build.sh（官方清单），
-# 与 2.15 历史配方的差异只有版本锁类声明改动，见 scripts/apply-locks.ps1。
+# 全部 pin 来自 intel/llm-scaler 的 omni/build.sh（官方清单）。
+# 目标栈对齐 ComfyUI 0.50.0 便携版原装环境：torch 2.14.1+xpu + oneAPI 2026.1.0。
+# 上游 kernel pin 原生支持 torch 2.14（白名单与 c++20 判定都已包含 2.14）；
+# 唯一保留的锁类改动是 Windows CUTE 的 MSVC 诊断抑制，见 scripts/apply-locks.ps1。
 
 stack:
-  torch: 2.16.0+xpu
+  torch: 2.14.1+xpu
   comfyui: 0.50.0
-  oneapi: 2026.2.0
+  oneapi: 2026.1.0
   python: "3.13"
   # bmg 一条线覆盖整个 Battlemage 系列，内核启动时按 PCI ID 自动识别型号：
   #   Arc B580 0xE20B / Arc Pro B60 0xE211 / Arc Pro B70 0xE223 / Arc Pro B50 0xE212

@@ -8,11 +8,13 @@ ComfyUI 侧 Intel XPU 组件的自建出包仓库：目标是 Intel 官方仓库
 
 | 项 | 版本 |
 |---|---|
-| PyTorch | `2.16.0+xpu` |
+| PyTorch | `2.14.1+xpu` |
 | ComfyUI | `0.50.0` |
-| oneAPI | `2026.2.0` |
+| oneAPI | `2026.1.0` |
 | Python | `3.13` |
 | XPU target | `bmg` |
+
+目标栈对齐 ComfyUI 0.50.0 便携版原装环境：便携版自带 torch `2.14.1+xpu`、oneAPI runtime `2026.1.0`，不升级 torch；组件按同一 ABI / 运行线重编。
 
 ## 组件清单与出处
 
@@ -45,7 +47,7 @@ Sol-Attn 不在此清单：`ComfyUI 0.35.0+` 已内置 `Model Sparse Attention` 
 scripts/
   build-kernel.cmd         # 单 cmd 会话，照抄 WHL_BUILD_INSTALL.md 第 6 节
   build-aimdo.cmd          # 编译/链接照抄 upstream build-windows-xpu.cmd
-  apply-locks.ps1          # kernel 的三处版本锁声明（白名单 + C++ 标准 + CUTE 诊断抑制）
+  apply-locks.ps1          # kernel 的编译参数声明（仅 CUTE 诊断抑制；2.14 白名单/C++ 标准保持上游原样）
   apply-aimdo-locks.ps1    # aimdo 的一处版本号口径改动
   apply-kitchen-locks.ps1  # kitchen 的一处版本号声明改动
   verify_kitchen_wheels.py # 断言 canonical 版本与 provider 锚
@@ -53,17 +55,15 @@ scripts/
 versions.yaml              # 全部 pin 与产物清单
 ```
 
-## 版本锁改动（全部，一共五处）
+## 版本锁改动（当前栈 2.14.1+xpu：保留三处）
 
 | 文件 | 改动 | 依据 |
 |---|---|---|
-| `omni_xpu_kernel/_version.py` | `__supported_torch_minors__` 追加 `"2.15","2.16"` | 上游白名单只写到 2.14 |
-| `omni_xpu_kernel/setup.py` `get_torch_cxx_standard` | `"2.14","2.15","2.16"` 走 `c++20`（其余仍 `c++17`） | torch 2.16 的 `torch/all.h` 用 `#error` 硬性要求 `_MSVC_LANG >= 202002L` |
 | `omni_xpu_kernel/setup.py` Windows CUTE 编译参数 | 在 `-Wno-ignored-attributes`、`-Wno-deprecated-declarations` 后追加 `-Wno-invalid-specialization` | MSVC 14.52 STL 给 `std::is_reference` 打了 `_Clang::__no_specializations__`；CUTE 的 `array_subbyte.hpp` 对该模板做偏特化，clang 发 `warn_invalid_specialization`（DefaultError，属 `invalid-specialization` 组），该开关可关闭 |
 | `comfy-aimdo/setup.py` | `_port_build`：无 commit、非 dirty 时返回空串（让源 wheel 版本正好是 `0.6.2`，provider 锚才是 `["0.6.2"]`） | 版本号锚 |
 | `comfy-kitchen/pyproject.toml` | `version = "0.2.41"` → `"0.2.45"`（版本号是对齐口径，不是实现版本） | 对齐 ComfyUI 0.50.0 的 kitchen 版本 |
 
-除此之外不改任何上游代码。kernel 的 `setup.py` 两处改动必须成对：C++17 下 torch 2.16 头文件直接 `#error`；C++20 下 CUTE 的 `is_reference` 偏特化被 clang 当错误，需 `-Wno-invalid-specialization` 抑制。
+除此之外不改任何上游代码。2.15/2.16 栈曾追加的两处声明（`omni_xpu_kernel/_version.py` 白名单加 `"2.15","2.16"`、`setup.py get_torch_cxx_standard` 让 2.15/2.16 走 `c++20`）在 2.14.1 栈不再需要：上游 pin 的白名单与 `c++20` 判定本来就覆盖 2.14，已撤掉；`torch/all.h` 对 C++20 的硬性要求只存在于 2.16。
 
 
 ## 怎么跑
@@ -92,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-local.ps1 `
     -ComfyRoot "E:\AIwork\ComfyUI_xpu_latest" -DistDir "E:\AIwork\_xpu_build_env\dist"
 ```
 
-脚本会先校验 python 3.13 / torch `2.16.0+xpu` / 4 个 wheel 与 4 个 zip 是否齐全 / 有无旧 SolAttn 残留，全部通过才动手；动手前把 `pip freeze` 和 `custom_nodes` 清单落到 `_backup\install-<时间戳>\`，装完逐项复核版本。
+脚本会先校验 python 3.13 / torch `2.14.1+xpu` / 4 个 wheel 与 4 个 zip 是否齐全 / 有无旧 SolAttn 残留，全部通过才动手；动手前把 `pip freeze` 和 `custom_nodes` 清单落到 `_backup\install-<时间戳>\`，装完逐项复核版本。
 
 **官方 `comfy-aimdo` 一律不覆盖**：脚本从 `ComfyUI\requirements.txt` 读 pin（0.50.0 是 `comfy-aimdo==0.6.2`），发现已装版本不等于 pin、或 `site-packages\comfy_aimdo` 里出现 `aimdo_xpu.dll` / `native_owner.py`（说明被本仓库编的 canonical 包覆盖过），就从 PyPI 装回 `--no-deps` 的 pin 版本，只额外装 provider。节点 zip 解压后会自动补 `requirements.txt`，nunchaku 再做一次 `-e` editable 安装（它的包体在节点目录内）。
 

@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 # 0. 定位 ComfyUI 与 python
 # ----------------------------------------------------------------------------
 if (-not $ComfyRoot) {
-    foreach ($c in @('E:\AIwork\ComfyUI_xpu_latest', 'E:\AIwork\ComfyUI_windows_portable', 'D:\AIwork\ComfyUI_windows_portable', 'C:\ComfyUI_windows_portable')) {
+    foreach ($c in @('E:\AIwork\ComfyUI_windows_portable_intel\ComfyUI_windows_portable', 'E:\AIwork\ComfyUI_xpu_latest', 'E:\AIwork\ComfyUI_windows_portable', 'D:\AIwork\ComfyUI_windows_portable', 'C:\ComfyUI_windows_portable')) {
         if (Test-Path $c) { $ComfyRoot = $c; break }
     }
 }
@@ -67,8 +67,8 @@ Write-Host ""
 Write-Host '=== [1/6] 解释器与 torch ==='
 & $py -c "import sys;print('python',sys.version.split()[0]);assert sys.version_info[:2]==(3,13),'need py3.13'"
 if ($LASTEXITCODE -ne 0) { throw "[FAIL] python 不是 3.13" }
-& $py -c "import torch;print('torch',torch.__version__);assert torch.__version__=='2.16.0+xpu',torch.__version__"
-if ($LASTEXITCODE -ne 0) { throw "[FAIL] torch 不是 2.16.0+xpu，先升级 torch 再跑本脚本" }
+& $py -c "import torch;print('torch',torch.__version__);assert torch.__version__=='2.14.1+xpu',torch.__version__"
+if ($LASTEXITCODE -ne 0) { throw "[FAIL] torch 不是 2.14.1+xpu，与目标栈不符" }
 
 # ----------------------------------------------------------------------------
 # 1b. 版本三角：pin / 官方包 / provider 锚

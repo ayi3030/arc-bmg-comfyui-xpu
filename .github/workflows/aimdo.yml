@@ -50,7 +50,7 @@ jobs:
           & "$b\venv\Scripts\python.exe" -m pip install -U pip setuptools wheel "setuptools-scm>=8"
           & "$b\venv\Scripts\python.exe" -m pip list | Select-String 'setuptools'
 
-      - name: oneAPI 2026.2 toolchain (conda dpcpp + ocloc)
+      - name: oneAPI 2026.1 toolchain (conda dpcpp + ocloc)
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -64,7 +64,7 @@ jobs:
           }
           $env:MAMBA_ROOT_PREFIX=$root
           if (-not (Test-Path 'C:\oneapi\Library\bin\icx.exe')) {
-            & "$root\bin\micromamba.exe" create -y -p C:\oneapi -c https://software.repos.intel.com/python/conda -c conda-forge "dpcpp_win-64=2026.2.0" "ocloc=2026.2.0"
+            & "$root\bin\micromamba.exe" create -y -p C:\oneapi -c https://software.repos.intel.com/python/conda -c conda-forge "dpcpp_win-64=2026.1.0" "ocloc=2026.1.0"
             if ($LASTEXITCODE -ne 0) { throw 'micromamba create oneapi prefix failed' }
           }
           Write-Host "=== C:\oneapi\Library\bin (*.exe) ==="
@@ -164,7 +164,7 @@ jobs:
               --source-wheel $whl.FullName `
               --output-dir "$b\wheels" `
               --source-revision fb657cb96f67dfa3fa4c507b1525b9de81ca22c4 `
-              --torch-version '2.16.0+xpu' `
+              --torch-version '2.14.1+xpu' `
               --xpu-target bmg
           $code = $LASTEXITCODE
           Pop-Location
