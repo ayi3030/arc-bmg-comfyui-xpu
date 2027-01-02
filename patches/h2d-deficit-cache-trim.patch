@@ -1,18 +1,21 @@
 diff --git a/comfy_aimdo/host_buffer.py b/comfy_aimdo/host_buffer.py
-index 30f104a..4c2d8ee 100644
+index 30f104a..b9beaeb 100644
 --- a/comfy_aimdo/host_buffer.py
 +++ b/comfy_aimdo/host_buffer.py
-@@ -81,7 +81,60 @@ def _device_stream_ptr(stream, device):
+@@ -81,7 +81,53 @@ def _device_stream_ptr(stream, device):
      return int(torch.xpu.current_stream(torch.device("xpu", int(device))).sycl_queue)
  
  
-+def _trim_torch_cache_for_deficit(device, size):
-+    """Return Torch's cached blocks when the next H2D copy is over budget.
++_H2D_TRIM_MIN_DEFICIT = 256 * 1024 * 1024
 +
-+    The native reader already knows the WDDM budget deficit, but Torch's
-+    freed-but-cached blocks never reach the driver and cannot be reclaimed
-+    below aimdo.  When an H2D copy is about to run with a positive deficit,
-+    empty Torch's cache at this safe queue boundary and re-check.
++
++def _trim_torch_cache_for_deficit(device, size):
++    """Return Torch's cached blocks when the next H2D copy is well over budget.
++
++    The native reader knows the WDDM budget deficit, but Torch's freed-but-
++    cached blocks never reach the driver and cannot be reclaimed below aimdo.
++    Only trigger on a real shortage (not the normal headroom margin), at this
++    safe queue boundary, so loading stays fast and the cache is not churned.
 +    """
 +    if os.name != "nt" or device is None or int(device) < 0:
 +        return
@@ -31,29 +34,19 @@ index 30f104a..4c2d8ee 100644
 +        cached = reserved - allocated
 +        if cached < 32 * 1024 * 1024:
 +            return
-+        for _ in range(2):
-+            deficit = int(fn(dev, int(size)))
-+            if deficit <= 0:
-+                return
-+            before = reserved
-+            torch.xpu.empty_cache()
-+            after = torch.xpu.memory_stats(dev)
-+            reserved = int(after.get("reserved_bytes.all.current", 0))
-+            allocated = int(after.get("allocated_bytes.all.current", 0))
-+            cached = reserved - allocated
-+            try:
-+                control.publish_torch_cached_bytes(dev, max(cached, 0))
-+            except Exception:
-+                pass
-+            print(
-+                f"[AIMDO XPU H2D CACHE TRIM] size={int(size)} "
-+                f"deficit={deficit // (1024 * 1024)}MB "
-+                f"cached={max(cached, 0) // (1024 * 1024)}MB "
-+                f"freed={(before - reserved) // (1024 * 1024)}MB",
-+                flush=True,
-+            )
-+            if before == reserved or cached < 32 * 1024 * 1024:
-+                return
++        deficit = int(fn(dev, int(size)))
++        if deficit < _H2D_TRIM_MIN_DEFICIT:
++            return
++        torch.xpu.empty_cache()
++        after = torch.xpu.memory_stats(dev)
++        reserved_after = int(after.get("reserved_bytes.all.current", 0))
++        print(
++            f"[AIMDO XPU H2D CACHE TRIM] size={int(size)} "
++            f"deficit={deficit // (1024 * 1024)}MB "
++            f"cached={cached // (1024 * 1024)}MB "
++            f"freed={max(0, reserved - reserved_after) // (1024 * 1024)}MB",
++            flush=True,
++        )
 +    except Exception:
 +        return
 +
