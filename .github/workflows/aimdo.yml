@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       patch_set:
-        description: 'fix = 只打 H2D 主动分片修复补丁；none = 纯净上游 pin；watch = 只打 H2D 观测补丁'
+        description: 'fix = 只打 H2D 预算不足时归还 Torch 缓存的修复补丁；none = 纯净上游 pin；watch = 只打 H2D 观测补丁'
         type: choice
         options: [fix, none, watch]
         default: fix
@@ -23,7 +23,7 @@ on:
       - 'scripts/apply-aimdo-locks.ps1'
       - 'scripts/ur-ddi-probe.patch'
       - 'scripts/native-handle-match.patch'
-      - 'patches/proactive-h2d-chunk.patch'
+      - 'patches/h2d-deficit-cache-trim.patch'
       - 'versions.yaml'
       - '.github/workflows/aimdo.yml'
 
@@ -103,10 +103,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'apply h2d-watch.patch failed' }
             Write-Host 'applied h2d-watch.patch'
           } else {
-            Write-Host 'patch set: fix, proactive H2D chunking'
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\proactive-h2d-chunk.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply proactive-h2d-chunk.patch failed" }
-            Write-Host "applied proactive-h2d-chunk.patch"
+            Write-Host 'patch set: fix, release Torch cache when H2D copy is over WDDM budget'
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\h2d-deficit-cache-trim.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply h2d-deficit-cache-trim.patch failed" }
+            Write-Host "applied h2d-deficit-cache-trim.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 

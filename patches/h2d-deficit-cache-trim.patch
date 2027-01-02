@@ -1,0 +1,84 @@
+diff --git a/comfy_aimdo/host_buffer.py b/comfy_aimdo/host_buffer.py
+index 30f104a..4c2d8ee 100644
+--- a/comfy_aimdo/host_buffer.py
++++ b/comfy_aimdo/host_buffer.py
+@@ -81,7 +81,60 @@ def _device_stream_ptr(stream, device):
+     return int(torch.xpu.current_stream(torch.device("xpu", int(device))).sycl_queue)
+ 
+ 
++def _trim_torch_cache_for_deficit(device, size):
++    """Return Torch's cached blocks when the next H2D copy is over budget.
++
++    The native reader already knows the WDDM budget deficit, but Torch's
++    freed-but-cached blocks never reach the driver and cannot be reclaimed
++    below aimdo.  When an H2D copy is about to run with a positive deficit,
++    empty Torch's cache at this safe queue boundary and re-check.
++    """
++    if os.name != "nt" or device is None or int(device) < 0:
++        return
++    fn = getattr(lib, "hostbuf_file_reader_budget_deficit", None)
++    if fn is None:
++        return
++    try:
++        import torch
++
++        dev = int(device)
++        fn.argtypes = [ctypes.c_int, ctypes.c_uint64]
++        fn.restype = ctypes.c_int64
++        stats = torch.xpu.memory_stats(dev)
++        reserved = int(stats.get("reserved_bytes.all.current", 0))
++        allocated = int(stats.get("allocated_bytes.all.current", 0))
++        cached = reserved - allocated
++        if cached < 32 * 1024 * 1024:
++            return
++        for _ in range(2):
++            deficit = int(fn(dev, int(size)))
++            if deficit <= 0:
++                return
++            before = reserved
++            torch.xpu.empty_cache()
++            after = torch.xpu.memory_stats(dev)
++            reserved = int(after.get("reserved_bytes.all.current", 0))
++            allocated = int(after.get("allocated_bytes.all.current", 0))
++            cached = reserved - allocated
++            try:
++                control.publish_torch_cached_bytes(dev, max(cached, 0))
++            except Exception:
++                pass
++            print(
++                f"[AIMDO XPU H2D CACHE TRIM] size={int(size)} "
++                f"deficit={deficit // (1024 * 1024)}MB "
++                f"cached={max(cached, 0) // (1024 * 1024)}MB "
++                f"freed={(before - reserved) // (1024 * 1024)}MB",
++                flush=True,
++            )
++            if before == reserved or cached < 32 * 1024 * 1024:
++                return
++    except Exception:
++        return
++
++
+ def read_file_to_device(file_obj, file_offset, size, stream, device_ptr, device, mark_cold=True):
++    _trim_torch_cache_for_deficit(device, size)
+     stream = _device_stream_ptr(stream, device)
+     if not lib.hostbuf_file_reader_read(int(device), _file_handle(file_obj),
+                                         int(file_offset), int(size), int(stream) or None,
+diff --git a/src/hostbuf-file-reader.c b/src/hostbuf-file-reader.c
+index ec206ec..6961b8f 100644
+--- a/src/hostbuf-file-reader.c
++++ b/src/hostbuf-file-reader.c
+@@ -194,6 +194,14 @@ bool hostbuf_file_reader_read(int device, uint64_t file_handle, uint64_t file_of
+     return hostbuf_file_transfer(device, file_handle, file_offset, size, stream, device_ptr, mark_cold, false);
+ }
+ 
++SHARED_EXPORT
++int64_t hostbuf_file_reader_budget_deficit(int device, uint64_t size) {
++    if (device < 0 || !set_devctx_for_device(device)) {
++        return 0;
++    }
++    return (int64_t)budget_deficit((size_t)size);
++}
++
+ SHARED_EXPORT
+ bool hostbuf_file_writer_write(int device, uint64_t file_handle, uint64_t file_offset,
+                                uint64_t size, cudaStream_t stream, uint64_t device_ptr) {
