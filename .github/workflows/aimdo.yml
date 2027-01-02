@@ -13,16 +13,17 @@ on:
   workflow_dispatch:
     inputs:
       patch_set:
-        description: 'current = 本地补丁全打；none = 纯净上游 pin；watch = 只打 H2D 观测补丁'
+        description: 'fix = 只打 H2D 主动分片修复补丁；none = 纯净上游 pin；watch = 只打 H2D 观测补丁'
         type: choice
-        options: [current, none, watch]
-        default: current
+        options: [fix, none, watch]
+        default: fix
   push:
     paths:
       - 'scripts/build-aimdo.cmd'
       - 'scripts/apply-aimdo-locks.ps1'
       - 'scripts/ur-ddi-probe.patch'
       - 'scripts/native-handle-match.patch'
+      - 'patches/proactive-h2d-chunk.patch'
       - 'versions.yaml'
       - '.github/workflows/aimdo.yml'
 
@@ -102,19 +103,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'apply h2d-watch.patch failed' }
             Write-Host 'applied h2d-watch.patch'
           } else {
-            Write-Host "patch set: min -> device handle match + trim native cache before weight read"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-handle-match.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply native-handle-match.patch failed" }
-            Write-Host "applied native-handle-match.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\native-trim-on-h2d.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply native-trim-on-h2d.patch failed" }
-            Write-Host "applied native-trim-on-h2d.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\h2d-watch.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply h2d-watch.patch failed" }
-            Write-Host "applied h2d-watch.patch"
-            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\deficit-window-trace.patch"
-            if ($LASTEXITCODE -ne 0) { throw "apply deficit-window-trace.patch failed" }
-            Write-Host "applied deficit-window-trace.patch"
+            Write-Host 'patch set: fix, proactive H2D chunking'
+            git -C "$b\comfy-aimdo-xpu" apply "$env:GITHUB_WORKSPACE\patches\proactive-h2d-chunk.patch"
+            if ($LASTEXITCODE -ne 0) { throw "apply proactive-h2d-chunk.patch failed" }
+            Write-Host "applied proactive-h2d-chunk.patch"
           }
           git -C "$b\comfy-aimdo-xpu" diff --stat
 

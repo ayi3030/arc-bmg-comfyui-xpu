@@ -1,0 +1,33 @@
+diff --git a/src-xpu/dispatch.cpp b/src-xpu/dispatch.cpp
+index 0015974..0d943d8 100644
+--- a/src-xpu/dispatch.cpp
++++ b/src-xpu/dispatch.cpp
+@@ -801,8 +801,26 @@ CUresult xpu_memcpy_host_to_device(CUdeviceptr destination, const void *source,
+         // pinned host allocations. Keep their lifetime unambiguous across
+         // ComfyUI workflow boundaries: complete the copy before the common
+         // file-reader ring can retire or reuse its slot.
+-        queue->memcpy(reinterpret_cast<void *>(destination), source, size)
+-            .wait_and_throw();
++        //
++        // Large pageable copies make the Level Zero runtime stage the
++        // transfer in device memory outside the WDDM budget. When the budget
++        // is already tight (dynamic-VRAM VBAR pages pinned), that staging
++        // wait can stall for tens of seconds or longer without raising an
++        // exception. Chunk the normal path so each staging allocation stays
++        // small enough to fit in the remaining budget.
++        constexpr size_t kProactiveChunk = 4ULL * 1024 * 1024;
++        if (size > kProactiveChunk) {
++            const auto *bytes = static_cast<const unsigned char *>(source);
++            for (size_t done = 0; done < size; done += kProactiveChunk) {
++                const size_t piece = std::min(kProactiveChunk, size - done);
++                queue->memcpy(reinterpret_cast<void *>(destination + done),
++                              bytes + done, piece)
++                    .wait_and_throw();
++            }
++        } else {
++            queue->memcpy(reinterpret_cast<void *>(destination), source, size)
++                .wait_and_throw();
++        }
+         g_stats[kHostToDeviceBytes].fetch_add(size, std::memory_order_relaxed);
+         g_stats[kSynchronousHostToDeviceCompletions].fetch_add(
+             1, std::memory_order_relaxed);
